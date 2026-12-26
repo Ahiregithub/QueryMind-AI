@@ -102,7 +102,8 @@ def execute_postgres(engine, query, max_rows, timeout_seconds):
             conn.exec_driver_sql(f"SET LOCAL lock_timeout = {min(3000, int(timeout_seconds)*1000)}")
             ensure_postgres_readonly(conn)
             try:
-                result = conn.execution_options(stream_results=True, max_row_buffer=100).exec_driver_sql(query)
+                result = conn.execution_options(stream_results=True, max_row_buffer=100).exec_driver_sql(
+                    query, execution_options={"no_parameters": True})
                 columns = [str(key) for key in result.keys()]
                 rows = []
                 estimated_bytes = 0
@@ -147,7 +148,10 @@ def execute_query(engine: Engine, sql: str, schema: dict, max_rows: int, timeout
             conn.exec_driver_sql("SET SESSION TRANSACTION READ ONLY")
             conn.exec_driver_sql(f"SET SESSION MAX_EXECUTION_TIME = {int(timeout_seconds) * 1000}")
             try:
-                result = conn.exec_driver_sql(query)
+                # The validated statement has no bound parameters. Passing an
+                # empty dict to a pyformat driver still interpolates percent
+                # signs (DATE_FORMAT, LIKE, modulo), so use its no-args path.
+                result = conn.exec_driver_sql(query, execution_options={"no_parameters": True})
             except SQLAlchemyError as exc:
                 args = getattr(getattr(exc, "orig", None), "args", ())
                 category = CORRECTABLE_ERRORS.get(args[0]) if args and isinstance(args[0], int) else None

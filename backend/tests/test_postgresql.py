@@ -42,7 +42,7 @@ def mock_engine(writable=False):
     result.__iter__.return_value = iter([(7,)])
     conn.execution_options.return_value = conn
 
-    def execute(sql):
+    def execute(sql, **kwargs):
         response = MagicMock()
         if sql == POSTGRES_ROLE_CHECK:
             response.scalar.return_value = True
@@ -67,6 +67,7 @@ def test_postgres_execution_readonly():
     assert "SET LOCAL search_path TO pg_catalog" in calls
     assert "SET LOCAL statement_timeout = 3000" in calls
     assert '"public"."orders"' in calls[-1]
+    assert conn.exec_driver_sql.call_args.kwargs == {"execution_options": {"no_parameters": True}}
 
 
 def test_postgres_writable_account_rejected():

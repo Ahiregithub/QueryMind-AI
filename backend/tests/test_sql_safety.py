@@ -55,7 +55,7 @@ def mock_engine(grants):
     data_result = MagicMock()
     data_result.keys.return_value = ["revenue"]
     data_result.fetchmany.return_value = [(Decimal("30.50"),)]
-    def execute(sql):
+    def execute(sql, **kwargs):
         if sql == "SHOW GRANTS FOR CURRENT_USER":
             return grant_result
         if sql.startswith("SELECT"):
@@ -98,12 +98,44 @@ def test_only_safe_statement_errors_are_correctable(code, expected):
     from app.sql.executor import CorrectableQueryError
     engine, connection = mock_engine(READ_GRANTS)
     original = connection.exec_driver_sql.side_effect
-    def execute(sql):
+    def execute(sql, **kwargs):
         if sql.startswith("SELECT"):
             raise OperationalError(sql, None, Exception(code, "private database error"))
-        return original(sql)
+        return original(sql, **kwargs)
     connection.exec_driver_sql.side_effect = execute
     with pytest.raises(ExecutionFailed) as error:
         execute_query(engine, "SELECT * FROM customers", SCHEMA, 20, 10)
     assert isinstance(error.value, CorrectableQueryError) is expected
     assert "private database error" not in str(error.value)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, COUNT(*) AS total FROM orders GROUP BY 1",
+    "SELECT customer_name FROM customers WHERE city LIKE 'Mum%'",
+    "SELECT customer_id % 2 AS remainder FROM customers",
+])
+def test_pymysql_literal_percent_no_parameter_interpolation(sql):
+    from pymysql.cursors import Cursor
+    from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql
+
+    engine, connection = mock_engine(READ_GRANTS)
+    original = connection.exec_driver_sql.side_effect
+    cursor = Cursor(MagicMock())
+    captured = []
+    # The real SQLAlchemy MySQL dialect's no-parameter DBAPI call invokes
+    # cursor.execute(statement) with no second arg. Exercise the real
+    # PyMySQL mogrify logic without any network database.
+    def driver_execute(statement, args=None):
+        captured.append(cursor.mogrify(statement, args))
+    dbapi = MagicMock()
+    dbapi.execute.side_effect = driver_execute
+    dialect = MySQLDialect_pymysql()
+    def execute(statement, **kwargs):
+        if statement.startswith("SELECT"):
+            assert kwargs["execution_options"] == {"no_parameters": True}
+            dialect.do_execute_no_params(dbapi, statement)
+        return original(statement, **kwargs)
+    connection.exec_driver_sql.side_effect = execute
+    result = execute_query(engine, sql, SCHEMA, 20, 10)
+    assert captured == [result["sql"]]
+    dbapi.execute.assert_called_once_with(result["sql"])

@@ -420,3 +420,16 @@ Automated tests cover exact decimal computations, missing values,
 date sorting, tied extrema, result caps, anonymized model payload,
 consent, invalid recommendation IDs, graceful fallback, and persistence.
 Live Groq testing remains local.
+
+
+### SQL driver compatibility fix
+
+If a monthly trend question returned HTTP 503 despite both MySQL databases
+being connected, the underlying PyMySQL driver could have interpreted
+literal percent signs in DATE_FORMAT (or LIKE and modulo) as placeholders
+when SQLAlchemy supplied an empty parameter collection. Validated
+parameter-free analytical SQL now uses SQLAlchemy's no-parameter DBAPI
+execution path. PostgreSQL uses the same option. This does not relax SQL
+validation, database permissions, or result limits. Restart the backend
+after pulling the fix. Regression tests exercise actual PyMySQL formatting
+and the SQLAlchemy MySQL dialect without a live server.
