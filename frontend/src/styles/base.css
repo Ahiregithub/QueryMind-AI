@@ -28,3 +28,8 @@
 .connection-address{display:grid;grid-template-columns:2fr 1fr;gap:12px}
 .connection-success{background:#e3f5e9;color:#21654e;border-radius:6px;padding:8px;font-size:.85rem}
 @media(max-width:760px){.connection-layout{grid-template-columns:1fr}.source-select{margin-left:0}.source-select select{max-width:180px}}
+
+.connection-stack{display:grid;gap:20px}
+.upload-zone{border:2px dashed #b9d3c7;border-radius:12px;background:#f3faf6;padding:22px;text-align:center;cursor:pointer;overflow-wrap:anywhere}
+.upload-zone.dragging{border-color:#205b4f;background:#d9f3e5}
+.upload-zone input{margin-top:8px;font-weight:400;font-size:.85rem;max-width:100%}

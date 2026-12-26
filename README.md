@@ -186,3 +186,46 @@ rejection and conversation isolation using mock MySQL connections and
 SQLite application storage. Verify the real MySQL connection locally.
 PostgreSQL, SQLite/CSV/Excel import, editing/removing saved connections,
 and arbitrary remote hosts are not implemented in this increment.
+
+## Phase 5b — CSV and Excel dataset uploads
+
+Pull main and restart both servers. No new dependencies, credentials, or
+application database migrations are needed (openpyxl is already in
+requirements.txt). Use the Databases tab, choose or drop a CSV or XLSX file,
+and click Upload & connect. The file appears in the connection dropdown.
+
+Try the synthetic `database/demo_upload.csv` included in this repository.
+Open Schema Explorer (the CSV creates a table named `data`), then AI Chat:
+- Sum revenue by city.
+- Which product has the highest revenue?
+- Show monthly revenue as a line chart.
+
+CSV must be UTF-8, comma-separated, with a header row. Excel must be standard
+.xlsx (no macros/password protection); header is the first row, each worksheet
+becomes a table and formula cells use cached values, not formula execution.
+Column and sheet names are normalized and duplicate names made unique.
+Integer/real types are inferred from consistent numeric values; mixed values,
+leading-zero identifiers and date text remain text. REAL is floating point;
+financial precision-sensitive data should use an appropriately typed SQL
+database. Limits: 10 MB compressed input, 60 MB workbook expansion, 10
+worksheets, 20,000 data rows per table, 100 columns, 200,000 cells across the
+file, 4,000 characters per cell, and 20 total saved sources per user.
+
+Imports are persisted as separate user-owned SQLite files in
+`backend/.querymind_data/` (or administrator-configured UPLOAD_DIRECTORY).
+The folder is excluded from Git. Data files and result previews are not
+encrypted at rest; use an encrypted disk and trusted local data. Do not
+upload confidential data that you are not authorized to store/analyze.
+The original file bytes are not retained; normalized imported rows are.
+Raw SQLite database file upload and PostgreSQL remain future features.
+
+SQLite uses dialect-aware SQL planning and validation, read-only immutable
+file connections, a SQLite authorizer allowlist, VM execution timeouts and
+row/response size caps. Metadata and historical SQL are sent to the LLM
+as before, not the underlying table rows. Chat remains bound to its source.
+Saved datasets are durable; dataset deletion and account storage lifecycle
+management are not yet implemented. Run only as a trusted local app.
+
+Tests exercise real SQLite ingestion and query execution, ownership,
+authorization, malformed uploads and limits. Groq is mocked in automated
+tests; verify live natural-language questions on your local instance.

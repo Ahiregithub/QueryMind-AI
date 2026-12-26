@@ -1,4 +1,4 @@
-"""Fail-closed SELECT validation for the MySQL business database."""
+"""Fail-closed SELECT validation for supported business database dialects."""
 import re
 
 import sqlglot
@@ -37,10 +37,13 @@ def validate_query(raw_sql: str, schema: dict, max_rows: int = 500) -> str:
         raise UnsafeQuery("SQL comments and optimizer hints are not allowed")
     if not 1 <= max_rows <= 1000:
         raise UnsafeQuery("Invalid result limit")
+    dialect = schema.get("dialect", "mysql")
+    if dialect not in {"mysql", "sqlite"}:
+        raise UnsafeQuery("Unsupported database dialect")
     names = {t["name"] for t in schema.get("tables", [])}
     database = schema.get("database")
     try:
-        statements = sqlglot.parse(raw_sql, read="mysql")
+        statements = sqlglot.parse(raw_sql, read=dialect)
         if len(statements) != 1 or not isinstance(statements[0], (exp.Select, exp.SetOperation)):
             raise UnsafeQuery("Only a single read-only SELECT is permitted")
         tree = statements[0]
@@ -78,6 +81,6 @@ def validate_query(raw_sql: str, schema: dict, max_rows: int = 500) -> str:
             value = offset.expression
             if not isinstance(value, exp.Literal) or not value.is_int or not 0 <= int(value.this) <= 100000:
                 raise UnsafeQuery("Unsupported or excessive OFFSET")
-        return tree.limit(max_rows).sql(dialect="mysql", unsupported_level=ErrorLevel.RAISE)
+        return tree.limit(max_rows).sql(dialect=dialect, unsupported_level=ErrorLevel.RAISE)
     except SqlglotError:
         raise UnsafeQuery("SQL could not be safely parsed") from None

@@ -1,0 +1,9 @@
+order_id,city,product,quantity,revenue,order_date
+1,Mumbai,Laptop,1,45000,2026-01-04
+2,Pune,Mouse,3,2400,2026-01-14
+3,Mumbai,Keyboard,2,3600,2026-02-05
+4,Nashik,Laptop,1,42000,2026-02-12
+5,Pune,Keyboard,4,7200,2026-03-04
+6,Mumbai,Monitor,2,22000,2026-03-10
+7,Nashik,Mouse,5,4000,2026-04-03
+8,Mumbai,Laptop,2,90000,2026-04-15

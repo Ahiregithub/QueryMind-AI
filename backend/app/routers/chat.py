@@ -50,7 +50,7 @@ def execute_turn(question, schema, engine, history, conversation_id, connection_
         for attempt in range(settings.max_sql_retries + 1):
             plan = generate_plan(question, schema, history=history, correction=correction)
             if plan.intent == "clarify":
-                response = ChatResponse(intent="clarify", explanation=plan.explanation,
+                response = ChatResponse(intent="clarify", dialect=schema.get("dialect", "mysql"), explanation=plan.explanation,
                                         conversation_id=conversation_id, connection_id=connection_id, correction_attempts=attempt)
                 break
             if not plan.sql:
@@ -71,7 +71,7 @@ def execute_turn(question, schema, engine, history, conversation_id, connection_
                     summary += f" {result['columns'][0][:100]}: {value}."
             if result["limit_reached"]:
                 summary += " The configured result cap was reached; more rows may exist."
-            response = ChatResponse(intent="query", explanation=plan.explanation, chart=plan.chart,
+            response = ChatResponse(intent="query", dialect=schema.get("dialect", "mysql"), explanation=plan.explanation, chart=plan.chart,
                                     conversation_id=conversation_id, connection_id=connection_id, correction_attempts=attempt,
                                     result_summary=summary, **result)
             break

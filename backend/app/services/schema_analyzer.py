@@ -23,5 +23,5 @@ def describe_schema(engine: Engine) -> dict:
             ]
             tables.append({"name": name, "columns": columns, "primary_key": pk, "foreign_keys": foreign_keys})
             relationships.extend({"from_table": name, **fk} for fk in foreign_keys)
-        return {"database": inspector.default_schema_name, "table_count": len(tables),
+        return {"dialect": engine.dialect.name, "database": inspector.default_schema_name, "table_count": len(tables),
                 "tables": tables, "relationships": relationships}

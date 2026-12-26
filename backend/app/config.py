@@ -32,6 +32,7 @@ class Settings(BaseSettings):
 
     max_sql_retries: int = Field(default=2, ge=0, le=2)
 
+    upload_directory: Path = Path(__file__).resolve().parent.parent / ".querymind_data"
     connection_encryption_key: SecretStr = SecretStr("")
     jwt_secret: SecretStr = SecretStr("")
     access_token_minutes: int = 30

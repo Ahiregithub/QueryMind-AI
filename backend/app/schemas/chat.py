@@ -17,6 +17,7 @@ class QueryPlan(BaseModel):
 
 class ChatResponse(BaseModel):
     intent: Literal["query", "clarify"]
+    dialect: Literal["mysql", "sqlite"] = "mysql"
     explanation: str
     sql: str | None = None
     columns: list[str] = Field(default_factory=list)

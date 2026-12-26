@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import date, datetime, time
 from decimal import Decimal
 from time import perf_counter
@@ -54,6 +55,8 @@ def execute_query(engine: Engine, sql: str, schema: dict, max_rows: int, timeout
     query = validate_query(sql, schema, max_rows)
     if not 1 <= timeout_seconds <= 30:
         raise ExecutionFailed("Invalid query timeout")
+    if schema.get("dialect") == "sqlite":
+        return execute_sqlite(engine, query, schema, max_rows, timeout_seconds)
     start = perf_counter()
     try:
         with engine.connect() as conn:
@@ -75,3 +78,73 @@ def execute_query(engine: Engine, sql: str, schema: dict, max_rows: int, timeout
                 "limit_reached": len(rows) >= max_rows}
     except SQLAlchemyError:
         raise ExecutionFailed("Query execution failed or timed out. Try rephrasing your question.") from None
+
+
+SQLITE_FUNCTIONS = frozenset("""
+count sum avg min max round abs ceil ceiling floor mod pow power sqrt
+coalesce nullif if iif lower upper concat concat_ws length substr substring
+trim ltrim rtrim replace date time datetime strftime julianday unixepoch
+row_number rank dense_rank lag lead first_value last_value group_concat
+typeof printf format instr sign total
+""".split())
+
+
+def execute_sqlite(engine, query, schema, max_rows, timeout_seconds):
+    """Defense in depth: immutable file, authorizer, and SQLite VM deadline."""
+    start = perf_counter()
+    deadline = start + timeout_seconds
+    table_names = {t["name"] for t in schema["tables"]}
+
+    def authorize(action, obj, arg, database, source):
+        if action == sqlite3.SQLITE_SELECT:
+            return sqlite3.SQLITE_OK
+        # SQLite reports database=None and column="" for COUNT(*) table reads.
+        if action == sqlite3.SQLITE_READ and obj in table_names and (
+                database == "main" or (database is None and arg == "")):
+            return sqlite3.SQLITE_OK
+        if action == sqlite3.SQLITE_FUNCTION and (arg or "").lower() in SQLITE_FUNCTIONS:
+            return sqlite3.SQLITE_OK
+        return sqlite3.SQLITE_DENY
+
+    connection = None
+    try:
+        connection = engine.raw_connection()
+        driver = connection.driver_connection
+        driver.set_authorizer(authorize)
+        driver.set_progress_handler(lambda: int(perf_counter() >= deadline), 1000)
+        cursor = driver.execute(query)
+        columns = [col[0] for col in cursor.description]
+        rows = []
+        output_bytes = 0
+        byte_cap_reached = False
+        for row in cursor:
+            serialized = [serialize_value(v) for v in row]
+            # Approximate payload cap in addition to the row limit.
+            size = sum(len(str(v).encode("utf-8")) + 8 for v in serialized)
+            if output_bytes + size > 4 * 1024 * 1024:
+                byte_cap_reached = True
+                break
+            rows.append(serialized)
+            output_bytes += size
+            if len(rows) >= max_rows:
+                break
+        cursor.close()
+        return {"sql": query, "columns": columns, "rows": rows, "row_count": len(rows),
+                "duration_ms": round((perf_counter() - start) * 1000),
+                "limit_reached": len(rows) >= max_rows or byte_cap_reached}
+    except sqlite3.Error as exc:
+        message = str(exc).lower()
+        categories = {"no such column": "Unknown column", "ambiguous column name": "Ambiguous column",
+                      "no such table": "Table does not exist", "syntax error": "SQL syntax error",
+                      "no such function": "Unsupported SQL function"}
+        for prefix, category in categories.items():
+            if prefix in message and getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_ERROR:
+                raise CorrectableQueryError(category) from None
+        raise ExecutionFailed("SQLite query was blocked, failed or timed out.") from None
+    except SQLAlchemyError:
+        raise ExecutionFailed("SQLite query could not be executed.") from None
+    finally:
+        if connection is not None:
+            connection.driver_connection.set_progress_handler(None, 0)
+            connection.driver_connection.set_authorizer(None)
+            connection.close()

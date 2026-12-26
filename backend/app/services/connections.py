@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.models.entities import ConnectionMetadata
 from app.schemas.connections import ConnectionInput
 from app.sql.executor import ensure_read_only_grants, ExecutionFailed
+from app.services.uploads import open_dataset_engine
 
 
 def encryption():
@@ -57,7 +58,7 @@ def verify_target(engine, database):
 def owned_connection(session, user_id, connection_id):
     entry = session.scalar(select(ConnectionMetadata).where(
         ConnectionMetadata.id == connection_id, ConnectionMetadata.user_id == user_id,
-        ConnectionMetadata.dialect == "mysql"))
+        ConnectionMetadata.dialect.in_(["mysql", "sqlite"])))
     if entry is None:
         raise HTTPException(404, "Connection not found")
     return entry
@@ -65,6 +66,9 @@ def owned_connection(session, user_id, connection_id):
 
 def public_connection(entry):
     metadata = entry.metadata_json
+    if entry.dialect == "sqlite":
+        return {"id": entry.id, "label": entry.label, "dialect": "sqlite",
+                "database": metadata["database"], "format": metadata["format"], "tables": metadata["tables"]}
     return {"id": entry.id, "label": entry.label, "dialect": entry.dialect,
             "host": metadata["host"], "port": metadata["port"],
             "database": metadata["database"], "username": metadata["username"]}
@@ -98,6 +102,17 @@ def save_connection(session, user_id, body):
 def target_engine(session, user_id, connection_id):
     entry = owned_connection(session, user_id, connection_id)
     data = entry.metadata_json
+    if entry.dialect == "sqlite":
+        engine = open_dataset_engine(entry)
+        try:
+            with engine.connect() as conn:
+                conn.exec_driver_sql("SELECT 1")
+            yield engine
+        except SQLAlchemyError:
+            raise HTTPException(503, "Uploaded dataset is unavailable.") from None
+        finally:
+            engine.dispose()
+        return
     try:
         secret = json.loads(encryption().decrypt(data["encrypted_credentials"].encode()))
         if secret["owner"] != user_id or secret["id"] != entry.id or any(
