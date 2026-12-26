@@ -48,3 +48,7 @@ button{transition:background .15s,border-color .15s}
 @media(max-width:400px){.app-brand strong{font-size:.81rem}.app-brand{gap:5px}.app-brand .brand-mark{width:29px;height:29px}.app-actions{gap:4px}.suggestions{grid-template-columns:1fr}.suggestions button{min-height:48px}.chat-header h1{max-width:40vw}}
 
 .connection-form select{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:var(--surface)}
+
+.schema-context-details { margin: 12px 0; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
+.schema-context-details summary { cursor: pointer; }
+.schema-context-details p { margin: 7px 0 0; }

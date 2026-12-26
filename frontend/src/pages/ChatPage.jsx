@@ -137,6 +137,10 @@ function Answer({ result, token, onLogout }) {
     finally { setExporting('') }
   }
   return <><p className="answer-text">{result.explanation}</p>{result.result_summary && <p className="result-summary">{result.result_summary}</p>}
+    {result.schema_retrieval && <details className="schema-context-details">
+      <summary>Schema context · {result.schema_retrieval.selected_tables.length} of {result.schema_retrieval.total_tables} tables retrieved</summary>
+      <p className="muted">{result.schema_retrieval.selected_tables.join(', ') || 'No matching tables'}{result.schema_retrieval.partial ? ' · Relevant subset' : ' · Full schema'}</p>
+    </details>}
     {result.intent === 'query' && <>
       <div className="sql-block"><div><button className="sql-toggle" onClick={() => setShowSQL(v => !v)} aria-expanded={showSQL}>{showSQL ? '▾' : '▸'} SQL · {result.dialect === 'sqlite' ? 'SQLite' : result.dialect === 'postgresql' ? 'PostgreSQL' : 'MySQL'}</button><button onClick={copy}>{copyStatus || 'Copy SQL'}</button></div>{showSQL && <pre><code>{result.sql}</code></pre>}</div>
       <div className="result-toolbar"><div><strong>Query results</strong><p className="result-meta">{result.row_count} returned rows · {result.duration_ms} ms{result.limit_reached ? ' · Result limit reached' : ''}{result.correction_attempts > 0 ? ' · SQL repaired' : ''}</p></div><div className="export-actions"><button className="secondary compact" disabled={!!exporting || !result.columns.length} onClick={() => download('csv')}>{exporting === 'csv' ? 'Exporting…' : '↓ CSV'}</button><button className="secondary compact" disabled={!!exporting || !result.columns.length} onClick={() => download('xlsx')}>{exporting === 'xlsx' ? 'Exporting…' : '↓ Excel'}</button></div></div>

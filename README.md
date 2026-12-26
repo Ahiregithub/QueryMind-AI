@@ -332,3 +332,44 @@ does not sandbox a hostile database server.
 Automated tests cover PostgreSQL validation, mocked connection/execution and
 real SQLite ingestion and queries. A live PostgreSQL integration test
 requires a locally provisioned server and is not verified by the mocked tests.
+
+## Phase 6b — Schema RAG and context retrieval
+
+Pull main and restart the backend and frontend. No new packages, database
+migration, embedding API key, or vector database is required.
+
+For each chat request, QueryMind retrieves schema metadata from the
+authenticated user's active database. Small schemas are included in full.
+For larger schemas, a local lexical index ranks table/column identifiers
+using inverse document frequency, business/Hinglish synonyms, exact
+identifier matches, recent conversation questions and prior SQL. It then
+adds foreign-key join paths (up to four edges) and relevant neighbors
+within a bounded context. The selected schema is sent to Groq as untrusted
+JSON metadata; no table rows are used for retrieval. There is no shared
+index or cache between users or connections.
+
+The default schema context limits are 12 tables and 24,000 UTF-8 bytes,
+configurable in backend/.env with SCHEMA_RAG_MAX_TABLES (1–40) and
+SCHEMA_RAG_MAX_BYTES (2,048–64,000). These bound the schema portion of
+the prompt, not total model tokens. Whole table definitions are retained;
+very wide tables that do not fit are omitted rather than silently
+truncating columns. Unmatched questions on a large schema ask for
+clarification. The full authorized schema remains the SQL validation
+boundary; SQL must also reference retrieved tables when the schema is
+partial. Self-correction re-runs retrieval and all validations.
+
+Each answer includes an expandable **Schema context** section explaining
+which tables were retrieved. For example, try "Show completed revenue by
+product category", followed by "What about Mumbai?". With the default
+four-table sample database, all four tables fit, which is expected.
+For a larger schema, the retrieval count may be smaller than the total.
+
+This is an implemented lexical/graph RAG pipeline, not a vector embedding
+search. Vocabulary or unconventional identifiers can reduce recall; users
+can specify exact table/column names, and the administrator can adjust
+the bounded context. Full metadata discovery still occurs on every
+question. No claim of vector-semantic retrieval or faster database
+execution is made. Automated tests cover 49-table ranking, foreign-key
+bridges, English/Hinglish, follow-ups, exact identifiers, context limits,
+isolation, retries, blocked omitted tables, and actual SQLite join
+execution with a mocked LLM. Live Groq testing remains local.

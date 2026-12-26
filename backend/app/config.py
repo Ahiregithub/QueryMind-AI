@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     max_query_rows: int = Field(default=500, ge=1, le=1000)
     query_timeout_seconds: int = Field(default=10, ge=1, le=30)
 
+    schema_rag_max_tables: int = Field(default=12, ge=1, le=40)
+    schema_rag_max_bytes: int = Field(default=24000, ge=2048, le=64000)
+
     max_sql_retries: int = Field(default=2, ge=0, le=2)
 
     upload_directory: Path = Path(__file__).resolve().parent.parent / ".querymind_data"

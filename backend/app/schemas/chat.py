@@ -15,6 +15,13 @@ class QueryPlan(BaseModel):
     chart: Literal["none", "bar", "line", "pie"] = "none"
 
 
+class SchemaRetrievalInfo(BaseModel):
+    total_tables: int
+    selected_tables: list[str] = Field(default_factory=list)
+    partial: bool
+    context_bytes: int
+
+
 class ChatResponse(BaseModel):
     intent: Literal["query", "clarify"]
     dialect: Literal["mysql", "sqlite", "postgresql"] = "mysql"
@@ -32,3 +39,4 @@ class ChatResponse(BaseModel):
     correction_attempts: int = 0
     result_summary: str = ""
     history_preview: bool = False
+    schema_retrieval: SchemaRetrievalInfo | None = None

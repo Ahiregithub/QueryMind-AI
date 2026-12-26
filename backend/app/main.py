@@ -4,7 +4,7 @@ from fastapi.responses import JSONResponse
 
 from app.routers import auth, chat, database, conversations, connections, analytics, exports
 
-app = FastAPI(title="QueryMind AI", version="0.7.0")
+app = FastAPI(title="QueryMind AI", version="0.8.0")
 app.include_router(auth.router)
 app.include_router(database.router)
 app.include_router(chat.router)
