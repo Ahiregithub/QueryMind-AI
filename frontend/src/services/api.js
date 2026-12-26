@@ -31,3 +31,26 @@ export async function uploadDataset(file, token) {
   if (!response.ok) throw Object.assign(new Error(typeof data?.detail === 'string' ? data.detail : 'Upload failed.'), { status: response.status })
   return data
 }
+
+export async function downloadResults(result, format, token) {
+  let response
+  try {
+    response = await fetch('/api/exports/' + format, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ columns: result.columns, rows: result.rows })
+    })
+  } catch {
+    throw new Error('Could not reach the export service.')
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => null)
+    throw Object.assign(new Error(typeof data?.detail === 'string' ? data.detail : 'Export failed.'), { status: response.status })
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = 'querymind-results.' + format
+  anchor.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}

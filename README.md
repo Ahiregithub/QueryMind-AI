@@ -229,3 +229,43 @@ management are not yet implemented. Run only as a trusted local app.
 Tests exercise real SQLite ingestion and query execution, ownership,
 authorization, malformed uploads and limits. Groq is mocked in automated
 tests; verify live natural-language questions on your local instance.
+
+## Phase 5c — Workspace UI, query exports and analytics
+
+Pull main and restart the backend and Vite. No new dependencies or database
+migration are required.
+
+- The redesigned workspace includes light/dark mode, a data source selector,
+  responsive chat layout, searchable conversation history, rename/delete
+  actions, collapsible SQL, and result pagination (20 rows per page).
+- Select CSV or Excel on a query answer to download the result rows currently
+  available to that answer, including rows on other pagination pages. A
+  saved conversation may contain a limited result preview; the export is
+  explicitly limited to that preview. Re-run the question for fresh results.
+  Exports are authenticated and generated on the local backend without
+  re-executing SQL. CSV cells are escaped against spreadsheet formula
+  injection; XLSX text stays text, including large identifiers and decimal
+  strings. CSV/Excel are capped at 1,000 rows, 200 columns and an 8 MB
+  request. Export does not fetch data beyond query limits.
+- Analytics displays your successful saved query count, total returned rows
+  (not unique records), average execution duration, and saved conversations.
+  The activity chart and searchable SQL history use the latest 100
+  successful executions, across all of your sources. Failed query metrics
+  are not collected in this increment. Deleting a conversation deletes its
+  stored messages and query history (therefore also changes the dashboard).
+- Theme preference is saved in local storage; no access tokens or database
+  credentials are saved there.
+
+New endpoints: GET /api/analytics, POST /api/exports/csv,
+POST /api/exports/xlsx, PATCH /api/conversations/{id},
+DELETE /api/conversations/{id}. Exports accept columns and rows already
+returned to the client. All these endpoints require authentication;
+conversation and analytics ownership is checked server-side.
+
+Run backend tests and frontend production build:
+```powershell
+cd backend
+.\venv\Scripts\python.exe -m pytest -q
+cd ..\frontend
+npm.cmd run build
+```

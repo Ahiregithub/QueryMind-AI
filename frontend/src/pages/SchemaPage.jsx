@@ -26,11 +26,8 @@ export default function SchemaPage({ token, user, onLogout, connectionId = null 
   const table = schema?.tables.find(t => t.name === selected)
   return <div className="workspace">
     <aside className="sidebar">
-      <div className="brand"><span className="brand-mark">Q</span> QueryMind AI</div>
-      <p className="nav-label">Workspace</p><div className="active-nav">Schema explorer</div>
       <p className="nav-label">Tables</p>
       <div className="table-list">{schema?.tables.map(t => <button key={t.name} onClick={() => setSelected(t.name)} className={selected === t.name ? 'selected' : ''}>{t.name}</button>) || <small>No tables loaded</small>}</div>
-      <footer><strong>{user.name}</strong><small>{user.email}</small><button onClick={onLogout}>Sign out</button></footer>
     </aside>
     <main className="workspace-main">
       <header><div><p className="eyebrow">Database workspace</p><h1>Schema explorer</h1></div><button disabled={busy} className="secondary" onClick={load}>{busy ? 'Loading…' : 'Refresh schema'}</button></header>

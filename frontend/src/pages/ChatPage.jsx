@@ -1,11 +1,12 @@
 import { useRef, useState, useEffect, lazy, Suspense } from 'react'
-import { request } from '../services/api.js'
+import { request, downloadResults } from '../services/api.js'
 const ResultChart = lazy(() => import('../components/ResultChart.jsx'))
 
 const samplePrompts = ['Show top 5 customers by completed revenue', 'Show monthly completed sales trends', 'Mumbai se kitne customers hain?', 'Compare sales by product category']
+const genericPrompts = ['Show 10 records from the main table', 'Count records in the main table', 'Which categories have the most records?', 'Show a monthly trend if dates are available']
 
-export default function ChatPage({ token, user, onLogout, connectionId = null, databaseName }) {
-  const prompts = databaseName === 'querymind_sales' ? samplePrompts : ['Show the latest records in the main table', 'Count records in the main table', 'Which categories have the most records?', 'Show a monthly trend if dates are available']
+export default function ChatPage({ token, user, onLogout, connectionId = null, databaseName, onOpenDatabases }) {
+  const prompts = databaseName === 'querymind_sales' ? samplePrompts : genericPrompts
   const [question, setQuestion] = useState('')
   const [messages, setMessages] = useState([])
   const [busy, setBusy] = useState(false)
@@ -14,6 +15,11 @@ export default function ChatPage({ token, user, onLogout, connectionId = null, d
   const [conversations, setConversations] = useState([])
   const [historyError, setHistoryError] = useState('')
   const [olderMessages, setOlderMessages] = useState(false)
+  const [search, setSearch] = useState('')
+  const [renaming, setRenaming] = useState(false)
+  const [title, setTitle] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(true)
+  const chatBody = useRef(null)
   async function refreshHistory() {
     try {
       setConversations((await request('/api/conversations', { token })).filter(c => (c.connection_id ?? null) === connectionId))
@@ -25,11 +31,11 @@ export default function ChatPage({ token, user, onLogout, connectionId = null, d
   }
   useEffect(() => { refreshHistory() }, [token])
   function newChat() {
-    setConversationId(null); setMessages([]); setQuestion(''); setOlderMessages(false)
+    setConversationId(null); setMessages([]); setQuestion(''); setOlderMessages(false); setRenaming(false)
   }
   async function openChat(id) {
     if (busy || loading) return
-    setLoading(true)
+    setLoading(true); setRenaming(false)
     try {
       const data = await request('/api/conversations/' + id, { token })
       const turns = []
@@ -38,13 +44,35 @@ export default function ChatPage({ token, user, onLogout, connectionId = null, d
         else if (turns.length) turns[turns.length - 1].result = message.result
       }
       setConversationId(id); setMessages(turns); setQuestion(''); setOlderMessages(data.older_messages); setHistoryError('')
-    } catch (err) {
-      setHistoryError(err.message)
-      if (err.status === 401) onLogout()
-    } finally { setLoading(false) }
+    } catch (err) { setHistoryError(err.message); if (err.status === 401) onLogout() }
+    finally { setLoading(false) }
   }
-  const bottom = useRef(null)
-  useEffect(() => { if (messages.length) bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [messages])
+  async function rename(e) {
+    e.preventDefault()
+    if (!title.trim() || !conversationId) return
+    setLoading(true)
+    try {
+      await request('/api/conversations/' + conversationId, { token, method: 'PATCH', body: {title} })
+      setRenaming(false); await refreshHistory()
+    } catch (err) { setHistoryError(err.message); if (err.status === 401) onLogout() }
+    finally { setLoading(false) }
+  }
+  async function remove() {
+    if (!conversationId || !window.confirm('Delete this conversation and its saved query history?')) return
+    setLoading(true)
+    try {
+      await request('/api/conversations/' + conversationId, { token, method: 'DELETE' })
+      newChat(); await refreshHistory()
+    } catch (err) { setHistoryError(err.message); if (err.status === 401) onLogout() }
+    finally { setLoading(false) }
+  }
+  useEffect(() => {
+    if (messages.length && chatBody.current) {
+      const body = chatBody.current
+      const last = body.querySelector('.chat-turn:last-child')
+      if (last) body.scrollTop += last.getBoundingClientRect().top - body.getBoundingClientRect().top - 16
+    }
+  }, [messages])
   async function ask(value) {
     const query = value.trim()
     if (!query || busy || loading) return
@@ -60,18 +88,64 @@ export default function ChatPage({ token, user, onLogout, connectionId = null, d
       if (err.status === 401) onLogout()
     } finally { setBusy(false) }
   }
-  return <div className="workspace chat-workspace"><aside className="sidebar"><div className="brand"><span className="brand-mark">Q</span> QueryMind AI</div><button className="new-chat" disabled={busy || loading} onClick={newChat}>+ New chat</button><p className="nav-label">Chat history</p><div className="table-list chat-history">{conversations.map(c => <button key={c.id} className={conversationId === c.id ? "selected" : ""} disabled={busy || loading} onClick={() => openChat(c.id)} title={c.title}>{c.title}</button>)}</div>{!conversations.length && <p className="chat-side-note">Your saved conversations will appear here.</p>}{historyError && <p className="error" role="alert">{historyError}</p>}<footer><strong>{user.name}</strong><small>{user.email}</small><button onClick={onLogout}>Sign out</button></footer></aside>
-    <main className="chat-main"><header className="chat-header"><div><h1>Ask your database</h1><p className="muted">{databaseName || "Default database"} · Read-only SQL</p></div></header>
-      <div className="chat-content">{olderMessages && <p className="muted">Showing the latest 50 turns.</p>}{loading ? <p role="status">Loading conversation…</p> : !messages.length ? <section className="chat-welcome"><span className="brand-mark welcome-mark">Q</span><h2>What would you like to know?</h2><p>Ask a question about your connected database in natural language.</p><div className="suggestions">{prompts.map(p => <button key={p} onClick={() => ask(p)} disabled={busy || loading}>{p}<span aria-hidden="true">↗</span></button>)}</div></section> : <div className="chat-thread">{messages.map((message, i) => <article className="chat-turn" key={i}><p className="question-bubble">{message.question}</p><div className="answer-card"><strong>QueryMind AI</strong>{message.error ? <p className="error" role="alert">{message.error}</p> : !message.result ? <p role="status" className="muted">Analyzing schema and validating SQL…</p> : <Answer result={message.result}/>}</div></article>)}</div>}<div ref={bottom}/></div>
-      <form className="composer" onSubmit={e => {e.preventDefault(); ask(question)}}><textarea aria-label="Your database question" placeholder="Ask a question or follow up…" rows={2} maxLength={3000} value={question} onChange={e => setQuestion(e.target.value)}/><button className="primary" type="submit" disabled={busy || loading || !question.trim()}>Send</button></form><small className="chat-notice">AI-generated SQL is validated before execution. Review results for accuracy.</small>
-    </main></div>
+  const current = conversations.find(c => c.id === conversationId)
+  const visibleChats = conversations.filter(c => c.title.toLowerCase().includes(search.toLowerCase()))
+  return <div className={'workspace chat-workspace' + (!historyOpen ? ' history-closed' : '')}>
+    {historyOpen && <aside className="sidebar chat-sidebar">
+      <button className="new-chat" disabled={busy || loading} onClick={newChat}><span>＋</span> New chat</button>
+      <label className="history-label" htmlFor="chat-search">Conversations</label>
+      <input id="chat-search" className="search-field" placeholder="Search chats…" value={search} onChange={e => setSearch(e.target.value)}/>
+      <div className="table-list chat-history">{visibleChats.map(c => <button key={c.id} className={conversationId === c.id ? 'selected' : ''} disabled={busy || loading} onClick={() => openChat(c.id)} title={c.title}>{c.title}</button>)}</div>
+      {!visibleChats.length && <p className="chat-side-note">{search ? 'No matching conversations.' : 'Your saved chats for this database will appear here.'}</p>}
+      {historyError && <p className="error" role="alert">{historyError}</p>}
+      <div className="sidebar-bottom"><p className="history-label">Current data source</p><strong>{databaseName || 'Default database'}</strong><button className="secondary" onClick={onOpenDatabases}>Manage databases</button></div>
+    </aside>}
+    <main className="chat-main">
+      <header className="chat-header">
+        <div className="chat-title"><button className="secondary compact" onClick={() => setHistoryOpen(v => !v)} aria-label={historyOpen ? 'Hide chat history' : 'Show chat history'}>{historyOpen ? '‹' : '›'}</button><div><h1>{current?.title || 'New conversation'}</h1><p className="muted">{databaseName || 'Default database'} <span className="inline-dot"/> Read-only SQL</p></div></div>
+        {conversationId && <div className="chat-actions"><button className="secondary compact" disabled={busy || loading} onClick={() => {setTitle(current?.title || 'New conversation'); setRenaming(true)}}>Rename</button><button className="secondary compact danger-text" onClick={remove} disabled={busy || loading}>Delete</button></div>}
+      </header>
+      {renaming && <form className="rename-form" onSubmit={rename}><input className="search-field" maxLength={200} value={title} onChange={e => setTitle(e.target.value)} aria-label="Conversation title" required autoFocus/><button className="primary compact" disabled={loading}>Save</button><button type="button" className="secondary compact" onClick={() => setRenaming(false)}>Cancel</button></form>}
+      <div className="chat-content" ref={chatBody}>
+        {olderMessages && <p className="muted">Showing the latest 50 turns.</p>}
+        {loading ? <p role="status" className="empty-state">Loading conversation…</p> : !messages.length ?
+          <section className="chat-welcome"><span className="brand-mark welcome-mark">Q</span><h2>What would you like to discover?</h2><p>Ask your data a question in English or Hinglish.</p>
+            <div className="suggestions">{prompts.map(p => <button key={p} onClick={() => ask(p)} disabled={busy || loading}><span>{p}</span><span aria-hidden="true">↗</span></button>)}</div>
+          </section> : <div className="chat-thread">{messages.map((message, i) => <article className="chat-turn" key={i}><p className="question-bubble">{message.question}</p><div className="answer-card"><div className="answer-heading"><span className="brand-mark mini-mark">Q</span><strong>QueryMind AI</strong></div>{message.error ? <p className="error" role="alert">{message.error}</p> : !message.result ? <p role="status" className="muted"><span className="loading-dot"/> Analyzing schema and validating SQL…</p> : <Answer result={message.result} token={token} onLogout={onLogout}/>}</div></article>)}</div>}
+      </div>
+      <div className="composer-area"><form className="composer" onSubmit={e => {e.preventDefault(); ask(question)}}><textarea aria-label="Your database question" placeholder="Ask a question or follow up…" rows={2} maxLength={3000} value={question} onChange={e => setQuestion(e.target.value)} onKeyDown={e => {if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {e.preventDefault(); ask(question)}}}/><button className="primary send-button" type="submit" disabled={busy || loading || !question.trim()}>{busy ? 'Working…' : 'Send ↑'}</button></form><small className="chat-notice">AI-generated SQL is validated before execution. Verify important results. Shift + Enter for a new line.</small></div>
+    </main>
+  </div>
 }
 
-function Answer({ result }) {
+function Answer({ result, token, onLogout }) {
   const [copyStatus, setCopyStatus] = useState('')
+  const [exporting, setExporting] = useState('')
+  const [exportError, setExportError] = useState('')
+  const [page, setPage] = useState(0)
+  const [showSQL, setShowSQL] = useState(true)
+  const perPage = 20
+  const pageCount = Math.max(1, Math.ceil(result.rows.length / perPage))
   async function copy() {
     try { await navigator.clipboard.writeText(result.sql); setCopyStatus('Copied') }
     catch { setCopyStatus('Copy unavailable') }
   }
-  return <><p className="answer-text">{result.explanation}</p>{result.result_summary && <p>{result.result_summary}</p>}{result.intent === 'query' && <><div className="sql-block"><div><span>SQL · {result.dialect === "sqlite" ? "SQLite" : "MySQL"}</span><button onClick={copy}>{copyStatus || 'Copy SQL'}</button></div><pre><code>{result.sql}</code></pre></div><p className="result-meta">{result.row_count} returned rows · {result.duration_ms} ms{result.limit_reached ? ' · Result limit reached' : ''}{result.correction_attempts > 0 ? ' · SQL repaired' : ''}</p><>{result.history_preview && <p className="muted">Saved preview: {result.rows.length} of {result.row_count} rows. Ask again for fresh full results.</p>}</><div className="table-scroll"><table><thead><tr>{result.columns.map((col,i) => <th key={i}>{col}</th>)}</tr></thead><tbody>{result.rows.map((row,i) => <tr key={i}>{row.map((value,j) => <td key={j}>{value === null ? 'NULL' : String(value)}</td>)}</tr>)}</tbody></table></div>{!result.rows.length && !result.history_preview && <p>No rows matched the query.</p>}{result.chart !== "none" && !result.history_preview && <Suspense fallback={<p className="muted">Loading chart…</p>}><ResultChart result={result}/></Suspense>}</>}</>
+  async function download(format) {
+    setExporting(format); setExportError('')
+    try { await downloadResults(result, format, token) }
+    catch (err) { setExportError(err.message); if (err.status === 401) onLogout() }
+    finally { setExporting('') }
+  }
+  return <><p className="answer-text">{result.explanation}</p>{result.result_summary && <p className="result-summary">{result.result_summary}</p>}
+    {result.intent === 'query' && <>
+      <div className="sql-block"><div><button className="sql-toggle" onClick={() => setShowSQL(v => !v)} aria-expanded={showSQL}>{showSQL ? '▾' : '▸'} SQL · {result.dialect === 'sqlite' ? 'SQLite' : 'MySQL'}</button><button onClick={copy}>{copyStatus || 'Copy SQL'}</button></div>{showSQL && <pre><code>{result.sql}</code></pre>}</div>
+      <div className="result-toolbar"><div><strong>Query results</strong><p className="result-meta">{result.row_count} returned rows · {result.duration_ms} ms{result.limit_reached ? ' · Result limit reached' : ''}{result.correction_attempts > 0 ? ' · SQL repaired' : ''}</p></div><div className="export-actions"><button className="secondary compact" disabled={!!exporting || !result.columns.length} onClick={() => download('csv')}>{exporting === 'csv' ? 'Exporting…' : '↓ CSV'}</button><button className="secondary compact" disabled={!!exporting || !result.columns.length} onClick={() => download('xlsx')}>{exporting === 'xlsx' ? 'Exporting…' : '↓ Excel'}</button></div></div>
+      {exportError && <p className="error" role="alert">{exportError}</p>}
+      {result.history_preview && <p className="muted">Saved preview: {result.rows.length} of {result.row_count} rows. Downloads contain only the available preview.</p>}
+      {!!result.columns.length && <div className="table-scroll result-table"><table><thead><tr>{result.columns.map((col,i) => <th key={i}>{col}</th>)}</tr></thead><tbody>{result.rows.slice(page*perPage, (page+1)*perPage).map((row,i) => <tr key={i}>{row.map((value,j) => <td key={j}>{value === null ? <span className="muted">NULL</span> : String(value)}</td>)}</tr>)}</tbody></table></div>}
+      {result.rows.length > perPage && <div className="pagination"><small>{page*perPage+1}–{Math.min((page+1)*perPage,result.rows.length)} of {result.rows.length} available rows</small><div><button className="secondary compact" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Previous</button><button className="secondary compact" disabled={page+1>=pageCount} onClick={()=>setPage(p=>p+1)}>Next</button></div></div>}
+      {!result.rows.length && !result.history_preview && <p>No rows matched the query.</p>}
+      {result.chart !== 'none' && !result.history_preview && <Suspense fallback={<p className="muted">Loading chart…</p>}><ResultChart result={result}/></Suspense>}
+    </>}
+  </>
 }

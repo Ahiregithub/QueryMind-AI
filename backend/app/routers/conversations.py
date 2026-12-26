@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends
-from sqlalchemy import select, func
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import select, func, delete
 from sqlalchemy.orm import Session
 
 from app.core.security import current_user
 from app.database.connection import get_app_session
-from app.models.entities import Conversation, Message, User
+from app.models.entities import Conversation, Message, QueryHistory, User
 from app.schemas.chat import ChatResponse
 from app.services.conversations import create_conversation, owned_conversation, recent_messages, conversation_source
 
@@ -50,3 +51,30 @@ def get_conversation(conversation_id: int, user: User = Depends(current_user),
          "result": ChatResponse.model_validate_json(m.content).model_copy(update={"sql": m.generated_sql}) if m.role == "assistant" else None}
         for m in messages
     ]}
+
+
+class RenameConversation(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+@router.patch("/{conversation_id}")
+def rename_conversation(conversation_id: int, body: RenameConversation,
+                        user: User = Depends(current_user), session: Session = Depends(get_app_session)):
+    conversation = owned_conversation(session, user.id, conversation_id, lock=True)
+    if not body.title.strip():
+        raise HTTPException(422, "Enter a conversation name.")
+    conversation.title = body.title.strip()
+    result = metadata(conversation, conversation_source(session, conversation.id)[1])
+    session.commit()
+    return result
+
+
+@router.delete("/{conversation_id}", status_code=204)
+def remove_conversation(conversation_id: int, user: User = Depends(current_user),
+                        session: Session = Depends(get_app_session)):
+    conversation = owned_conversation(session, user.id, conversation_id, lock=True)
+    session.execute(delete(QueryHistory).where(QueryHistory.conversation_id == conversation.id))
+    session.execute(delete(Message).where(Message.conversation_id == conversation.id))
+    session.delete(conversation)
+    session.commit()
+    return Response(status_code=204)

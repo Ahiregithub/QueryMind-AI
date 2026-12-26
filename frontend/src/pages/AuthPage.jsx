@@ -23,13 +23,13 @@ export default function AuthPage({ onLogin }) {
   return <div className="auth-layout">
     <section className="auth-intro">
       <div className="brand"><span className="brand-mark">Q</span> QueryMind AI</div>
-      <div><p className="eyebrow">Database workspace</p><h1>Understand your data.<br/>Start with its structure.</h1><p>Connect securely, explore tables and relationships, and prepare your database for conversational analytics.</p></div>
+      <div><p className="eyebrow">Data analytics workspace</p><h1>Ask better questions.<br/>Understand your data.</h1><p>Connect databases or upload spreadsheets, ask questions in natural language, and turn your results into useful insights.</p></div>
       <div className="intro-footer">Read-only business database access</div>
     </section>
     <section className="auth-panel">
       <form className="auth-form" onSubmit={submit}>
         <h2>{register ? 'Create your account' : 'Welcome back'}</h2>
-        <p>{register ? 'Set up your QueryMind workspace.' : 'Sign in to inspect your database.'}</p>
+        <p>{register ? 'Set up your QueryMind workspace.' : 'Sign in to your analytics workspace.'}</p>
         {register && <label>Name<input value={name} onChange={e => setName(e.target.value)} maxLength={100} required autoComplete="name"/></label>}
         <label>Email<input type="email" value={email} onChange={e => setEmail(e.target.value)} required autoComplete="email"/></label>
         <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} required minLength={register ? 12 : 1} maxLength={128} autoComplete={register ? 'new-password' : 'current-password'}/></label>
