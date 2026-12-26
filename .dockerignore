@@ -1,0 +1,8 @@
+*
+!docker/
+!docker/mysql.Dockerfile
+!docker/init-users.sh
+!database/
+!database/schema.sql
+!database/app_schema.sql
+!database/sample_data.sql

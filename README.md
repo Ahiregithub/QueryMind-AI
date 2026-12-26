@@ -459,3 +459,95 @@ Adjust the URL if Vite is running on a different port. Tests cover desktop
 and mobile navigation, result filtering, pagination, SQL visibility, theme
 switching and schema search. The fixture-based test does not replace live
 end-to-end testing with your own MySQL and Groq configuration.
+
+## Phase 7a — Docker Compose local demo
+
+This is a **local development/demo deployment**, not an Internet-facing
+production deployment. It uses a new MySQL 8.4 instance and a production-built
+React frontend served by Nginx. FastAPI and MySQL have no published ports;
+only the frontend is published, on `127.0.0.1:8080`. The backend resolves the
+database via Docker's internal network and has outbound access for Groq.
+MySQL initializes the schema, five application tables, sample business data,
+and separate runtime accounts (business SELECT-only; application DML only).
+No PostgreSQL server is included; CSV/Excel/SQLite import works in the same
+way as the local application. Image tags are version-family tags, not pinned
+digests, and Python dependencies are not yet locked.
+
+The existing Windows MySQL service, local uploads and `backend/.env` are not
+used or changed. Docker has **its own** database, accounts, chats and uploaded
+datasets. Register a new QueryMind login the first time. The SQL files run only
+on first initialization of an empty Docker MySQL volume.
+
+### Windows
+
+Install Docker Desktop from https://www.docker.com/products/docker-desktop/
+and start it (use Linux containers / WSL 2). From the repository root:
+
+```powershell
+git pull origin main
+docker --version
+docker compose version
+python scripts/setup_docker_env.py
+docker compose --env-file .env.docker up -d --build --wait
+docker compose --env-file .env.docker ps
+```
+
+The setup script prompts for the Groq key without echoing it and the model ID
+(use the model already working on your account). Enter an empty key only if
+you want to test authentication, database connectivity, and schema without AI.
+It generates independent database passwords, JWT and connection-encryption
+secrets. It will never overwrite an existing `.env.docker`. Do not commit,
+share or screenshot that file. Do not print expanded Compose configuration
+or Docker inspection output containing environment variables. Anyone with Docker
+administrator access can inspect container environment secrets; protect the
+host and the file. In a production environment use a secret manager.
+
+Open **http://127.0.0.1:8080**. Register, sign in, check Schema Explorer for
+four tables, then query "Show monthly completed sales trends" with a valid
+Groq key.
+
+Run live verification against the Docker database (no AI calls):
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8080/api/health
+docker compose --env-file .env.docker exec backend python verify_container.py
+```
+
+Expected: application tables OK, business SELECT-only account OK with 8
+customers, and monthly analytical SQL OK. A healthy endpoint is a liveness
+check, not proof of Groq connectivity.
+
+To stop the containers without deleting the data:
+
+```powershell
+docker compose --env-file .env.docker down
+```
+
+To start again (the same credentials and named volumes are reused):
+
+```powershell
+docker compose --env-file .env.docker up -d --wait
+```
+
+Keep both the database and uploaded-data volumes, and securely back up
+`.env.docker` (especially the encryption key) together with data backups.
+Do not use `down -v` or remove volumes unless deliberately deleting the
+Docker data. Changing database passwords in an environment file does not
+rotate users in an already-initialized MySQL volume. To update only a Groq
+key or model, edit those values privately in `.env.docker` and recreate the
+backend using `docker compose --env-file .env.docker up -d --wait backend`.
+
+If Docker is unavailable, continue with the existing Windows development
+commands instead. If startup fails, inspect `docker compose --env-file
+.env.docker ps` and service logs locally, redacting secrets before sharing
+them. If port 8080 is occupied, change only the host-side port in the Compose
+file (e.g. `127.0.0.1:8081:8080`). If a build cannot pull an image, confirm
+Docker Desktop is running and has access to its registry.
+
+Automated non-container checks: `python -m unittest scripts.test_docker_setup`
+from the root, backend `python -m pytest -q`, and frontend `npm ci` /
+`npm run build`. Live container testing requires a running Docker engine.
+Before public deployment, add TLS, login abuse controls, resource quotas,
+dependency/image scanning and backups. The configured default business
+database is a shared demo across registered users; do not put private
+business data there on a multi-user public instance.

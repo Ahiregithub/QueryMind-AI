@@ -1,0 +1,80 @@
+name: querymind-ai
+services:
+  mysql:
+    build:
+      context: .
+      dockerfile: docker/mysql.Dockerfile
+    command: ["--partial-revokes=ON"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run python scripts/setup_docker_env.py first}
+      MYSQL_ROOT_HOST: localhost
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Missing application database password}
+      BUSINESS_DB_PASSWORD: ${BUSINESS_DB_PASSWORD:?Missing business database password}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks: [data]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$$APP_DB_PASSWORD" mysql --protocol=TCP -h 127.0.0.1
+          -u querymind_app_user querymind_app -e 'SELECT 1 FROM users LIMIT 1' >/dev/null
+          && MYSQL_PWD="$$BUSINESS_DB_PASSWORD" mysql --protocol=TCP -h 127.0.0.1
+          -u querymind_reader querymind_sales -e 'SELECT 1 FROM customers LIMIT 1' >/dev/null
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+  backend:
+    build: ./backend
+    environment:
+      APP_ENV: docker
+      APP_DB_HOST: mysql
+      APP_DB_PORT: "3306"
+      APP_DB_NAME: querymind_app
+      APP_DB_USER: querymind_app_user
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Missing application database password}
+      BUSINESS_DB_HOST: mysql
+      BUSINESS_DB_PORT: "3306"
+      BUSINESS_DB_NAME: querymind_sales
+      BUSINESS_DB_USER: querymind_reader
+      BUSINESS_DB_PASSWORD: ${BUSINESS_DB_PASSWORD:?Missing business database password}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      JWT_SECRET: ${JWT_SECRET:?Missing JWT secret}
+      CONNECTION_ENCRYPTION_KEY: ${CONNECTION_ENCRYPTION_KEY:?Missing encryption key}
+      UPLOAD_DIRECTORY: /app/.querymind_data
+    volumes:
+      - uploaded_data:/app/.querymind_data
+    networks: [data, web]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    security_opt: ["no-new-privileges:true"]
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks: [web]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    security_opt: ["no-new-privileges:true"]
+networks:
+  data:
+    internal: true
+  web: {}
+volumes:
+  mysql_data:
+  uploaded_data:
