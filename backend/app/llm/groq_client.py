@@ -1,7 +1,7 @@
 import json
 from dataclasses import asdict
 
-from groq import Groq, APIError
+from groq import Groq, APIError, APIStatusError
 from pydantic import ValidationError
 
 from app.config import get_settings
@@ -35,6 +35,29 @@ def generate_plan(question: QuestionContext, schema: dict) -> QueryPlan:
     if not key:
         raise LLMUnavailable("Configure GROQ_API_KEY in backend/.env")
     payload = json.dumps({"schema": schema, "request": asdict(question)}, ensure_ascii=False)
+    request_options = {"response_format": {"type": "json_object"}}
+    if settings.groq_model in {"openai/gpt-oss-20b", "openai/gpt-oss-120b"}:
+        request_options = {
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "query_plan",
+                    "strict": True,
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "intent": {"type": "string", "enum": ["query", "clarify"]},
+                            "sql": {"type": ["string", "null"]},
+                            "explanation": {"type": "string"},
+                            "chart": {"type": "string", "enum": ["none", "bar", "line", "pie"]},
+                        },
+                        "required": ["intent", "sql", "explanation", "chart"],
+                    },
+                },
+            },
+            "reasoning_effort": "low",
+        }
     try:
         with Groq(api_key=key, timeout=30.0, max_retries=0) as client:
             response = client.chat.completions.create(
@@ -43,10 +66,21 @@ def generate_plan(question: QuestionContext, schema: dict) -> QueryPlan:
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": payload},
                 ],
-                response_format={"type": "json_object"},
-                max_completion_tokens=2000,
+                max_completion_tokens=4000,
                 temperature=0.1,
+                **request_options,
             )
         return QueryPlan.model_validate_json(response.choices[0].message.content or "")
-    except (APIError, ValidationError, ValueError, IndexError):
-        raise LLMUnavailable("AI service could not produce a valid query plan. Check model and API key.") from None
+    except APIStatusError as exc:
+        hints = {
+            400: "Groq rejected the model request (400). Verify the selected model and output format.",
+            401: "Groq API key is invalid or revoked (401). Create a valid key.",
+            403: "Groq denied access (403). Check your project or model permissions.",
+            404: "Configured Groq model is unavailable (404). Select a supported model.",
+            429: "Groq rate limit or quota reached (429). Wait or review account limits.",
+        }
+        raise LLMUnavailable(hints.get(exc.status_code, f"Groq request failed (HTTP {exc.status_code}).")) from None
+    except APIError:
+        raise LLMUnavailable("Unable to connect to Groq. Check your network and try again.") from None
+    except (ValidationError, ValueError, IndexError):
+        raise LLMUnavailable("Groq returned an incomplete or invalid SQL plan. Rephrase the question and try again.") from None
