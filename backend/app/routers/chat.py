@@ -1,41 +1,71 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.core.security import current_user
-from app.database.connection import business_engine
+from app.database.connection import business_engine, get_app_session
 from app.llm.groq_client import LLMUnavailable, generate_plan
+from app.models.entities import User
 from app.nlp.processor import process_question
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.services.schema_analyzer import describe_schema
-from app.sql.executor import ExecutionFailed, execute_query
+from app.services.conversations import create_conversation, owned_conversation, context_for, save_turn
+from app.sql.executor import CorrectableQueryError, ExecutionFailed, execute_query
 from app.sql.validator import UnsafeQuery
 
-router = APIRouter(prefix="/api/chat", tags=["AI Chat"], dependencies=[Depends(current_user)])
+router = APIRouter(prefix="/api/chat", tags=["AI Chat"])
 
 
 @router.post("", response_model=ChatResponse)
-def chat(body: ChatRequest):
+def chat(body: ChatRequest, user: User = Depends(current_user), session: Session = Depends(get_app_session)):
     question = process_question(body.question)
     if not question.question:
         raise HTTPException(status_code=422, detail="Enter a question")
+    conversation = (owned_conversation(session, user.id, body.conversation_id, lock=True)
+                    if body.conversation_id else create_conversation(session, user.id, question.question))
+    history = context_for(session, conversation.id)
     try:
         engine = business_engine()
         schema = describe_schema(engine)
     except (ValueError, SQLAlchemyError):
         raise HTTPException(status_code=503, detail="Business database unavailable") from None
     settings = get_settings()
+    correction = None
     try:
-        plan = generate_plan(question, schema)
-        if plan.intent == "clarify":
-            return ChatResponse(intent="clarify", explanation=plan.explanation)
-        if not plan.sql:
-            raise UnsafeQuery("AI did not provide a query")
-        result = execute_query(engine, plan.sql, schema, settings.max_query_rows, settings.query_timeout_seconds)
+        for attempt in range(settings.max_sql_retries + 1):
+            plan = generate_plan(question, schema, history=history, correction=correction)
+            if plan.intent == "clarify":
+                response = ChatResponse(intent="clarify", explanation=plan.explanation,
+                                        conversation_id=conversation.id, correction_attempts=attempt)
+                break
+            if not plan.sql:
+                raise UnsafeQuery("AI did not provide a query")
+            try:
+                # execute_query always validates, including every retry.
+                result = execute_query(engine, plan.sql, schema, settings.max_query_rows, settings.query_timeout_seconds)
+            except CorrectableQueryError as exc:
+                if attempt == settings.max_sql_retries:
+                    raise ExecutionFailed("Could not repair the SQL. Try rephrasing your question.") from None
+                correction = {"previous_sql": plan.sql, "error_category": str(exc)}
+                continue
+            summary = (f"The query returned {result['row_count']} row(s)."
+                       if result["row_count"] else "No rows matched the query.")
+            if result["row_count"] == 1 and len(result["columns"]) == 1:
+                value = result["rows"][0][0]
+                if value is not None and len(str(value)) <= 100:
+                    summary += f" {result['columns'][0][:100]}: {value}."
+            if result["limit_reached"]:
+                summary += " The configured result cap was reached; more rows may exist."
+            response = ChatResponse(intent="query", explanation=plan.explanation, chart=plan.chart,
+                                    conversation_id=conversation.id, correction_attempts=attempt,
+                                    result_summary=summary, **result)
+            break
     except LLMUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None
     except UnsafeQuery as exc:
         raise HTTPException(status_code=422, detail=f"Generated SQL was blocked: {exc}") from None
     except ExecutionFailed as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    return ChatResponse(intent="query", explanation=plan.explanation, chart=plan.chart, **result)
+    save_turn(session, conversation, question.question, response)
+    return response

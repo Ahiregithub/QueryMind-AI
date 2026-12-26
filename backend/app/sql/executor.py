@@ -12,6 +12,13 @@ class ExecutionFailed(Exception):
     pass
 
 
+class CorrectableQueryError(ExecutionFailed):
+    """Only known SQL statement errors may reach the repair loop."""
+
+
+CORRECTABLE_ERRORS = {1054: "Unknown column", 1052: "Ambiguous column", 1064: "SQL syntax error", 1146: "Table does not exist", 1055: "Invalid grouping"}
+
+
 def serialize_value(value):
     if value is None or isinstance(value, (bool, int, float)):
         return value
@@ -53,7 +60,14 @@ def execute_query(engine: Engine, sql: str, schema: dict, max_rows: int, timeout
             ensure_read_only_grants(conn, schema["database"])
             conn.exec_driver_sql("SET SESSION TRANSACTION READ ONLY")
             conn.exec_driver_sql(f"SET SESSION MAX_EXECUTION_TIME = {int(timeout_seconds) * 1000}")
-            result = conn.exec_driver_sql(query)
+            try:
+                result = conn.exec_driver_sql(query)
+            except SQLAlchemyError as exc:
+                args = getattr(getattr(exc, "orig", None), "args", ())
+                category = CORRECTABLE_ERRORS.get(args[0]) if args and isinstance(args[0], int) else None
+                if category:
+                    raise CorrectableQueryError(category) from None
+                raise
             columns = [str(key) for key in result.keys()]
             rows = [[serialize_value(value) for value in row] for row in result.fetchmany(max_rows)]
         return {"sql": query, "columns": columns, "rows": rows, "row_count": len(rows),

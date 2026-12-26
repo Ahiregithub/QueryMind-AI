@@ -90,3 +90,20 @@ def test_reject_overprivileged_account():
 def test_hinglish_intent():
     assert process_question("Mumbai se kitne customers hain?").aggregation_hint == "count"
     assert process_question("Show monthly sales trends").chart_hint == "line"
+
+
+@pytest.mark.parametrize("code,expected", [(1054, True), (1064, True), (1142, False), (3024, False)])
+def test_only_safe_statement_errors_are_correctable(code, expected):
+    from sqlalchemy.exc import OperationalError
+    from app.sql.executor import CorrectableQueryError
+    engine, connection = mock_engine(READ_GRANTS)
+    original = connection.exec_driver_sql.side_effect
+    def execute(sql):
+        if sql.startswith("SELECT"):
+            raise OperationalError(sql, None, Exception(code, "private database error"))
+        return original(sql)
+    connection.exec_driver_sql.side_effect = execute
+    with pytest.raises(ExecutionFailed) as error:
+        execute_query(engine, "SELECT * FROM customers", SCHEMA, 20, 10)
+    assert isinstance(error.value, CorrectableQueryError) is expected
+    assert "private database error" not in str(error.value)

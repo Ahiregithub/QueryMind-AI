@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     max_query_rows: int = Field(default=500, ge=1, le=1000)
     query_timeout_seconds: int = Field(default=10, ge=1, le=30)
 
+    max_sql_retries: int = Field(default=2, ge=0, le=2)
+
     jwt_secret: SecretStr = SecretStr("")
     access_token_minutes: int = 30
 
