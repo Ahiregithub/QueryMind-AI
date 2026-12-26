@@ -18,18 +18,19 @@ router = APIRouter(prefix="/api/connections", tags=["Connections"])
 def list_connections(user: User = Depends(current_user), session: Session = Depends(get_app_session)):
     settings = get_settings()
     entries = session.scalars(select(ConnectionMetadata).where(
-        ConnectionMetadata.user_id == user.id, ConnectionMetadata.dialect.in_(["mysql", "sqlite"]))
+        ConnectionMetadata.user_id == user.id, ConnectionMetadata.dialect.in_(["mysql", "sqlite", "postgresql"]))
         .order_by(ConnectionMetadata.id)).all()
     return {"default": {"id": None, "label": "Default database", "database": settings.business_db_name,
                         "host": settings.business_db_host, "port": settings.business_db_port, "dialect": "mysql"},
-            "connections": [public_connection(e) for e in entries]}
+            "connections": [public_connection(e) for e in entries],
+            "postgresql": {"host": settings.postgres_db_host, "port": settings.postgres_db_port}}
 
 
 @router.post("/test")
 def test_connection(body: ConnectionInput, user: User = Depends(current_user)):
     engine = make_target_engine(body)
     try:
-        verify_target(engine, body.database)
+        verify_target(engine, body.database, body.dialect)
     finally:
         engine.dispose()
     return {"connected": True}
@@ -53,7 +54,7 @@ async def upload(request: Request, filename: str = Query(min_length=1, max_lengt
                  user: User = Depends(current_user), session: Session = Depends(get_app_session)):
     # Consume bounded raw file bytes: no multipart dependency needed.
     if request.headers.get("content-type", "").split(";")[0] != "application/octet-stream":
-        raise HTTPException(415, "Upload a CSV or XLSX file.")
+        raise HTTPException(415, "Upload a CSV, XLSX or SQLite file.")
     data = bytearray()
     async for chunk in request.stream():
         if len(data) + len(chunk) > MAX_UPLOAD_BYTES:

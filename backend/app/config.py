@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     business_db_user: str = "querymind_reader"
     business_db_password: SecretStr = SecretStr("")
 
+    postgres_db_host: str = "127.0.0.1"
+    postgres_db_port: int = Field(default=5432, ge=1, le=65535)
+
     groq_api_key: SecretStr = SecretStr("")
     groq_model: str = "openai/gpt-oss-120b"
     max_query_rows: int = Field(default=500, ge=1, le=1000)

@@ -51,12 +51,95 @@ def ensure_read_only_grants(connection, database: str) -> None:
         raise ExecutionFailed("Business account is missing its read-only grant")
 
 
+POSTGRES_ROLE_CHECK = """
+SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+       AND NOT has_database_privilege(current_user, current_database(), 'CREATE')
+       AND has_schema_privilege(current_user, 'public', 'USAGE')
+       AND NOT has_schema_privilege(current_user, 'public', 'CREATE')
+FROM pg_catalog.pg_roles WHERE rolname = current_user
+"""
+POSTGRES_WRITE_CHECK = """
+SELECT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','f')
+    AND (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+         OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES'))
+)
+"""
+POSTGRES_READ_CHECK = """
+SELECT c.relname FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public' AND c.relkind = 'r'
+  AND has_table_privilege(current_user,c.oid,'SELECT')
+  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhparent = c.oid)
+"""
+
+
+def ensure_postgres_readonly(connection):
+    """Reject elevated roles and effective write access in the allowed schema."""
+    if connection.exec_driver_sql(POSTGRES_ROLE_CHECK).scalar() is not True:
+        raise ExecutionFailed("PostgreSQL account must be a non-admin read-only role without CREATE privileges")
+    if connection.exec_driver_sql(POSTGRES_WRITE_CHECK).scalar() is not False:
+        raise ExecutionFailed("PostgreSQL account has write privileges in the public schema")
+    if not connection.exec_driver_sql(POSTGRES_READ_CHECK).scalars().all():
+        raise ExecutionFailed("No eligible readable base tables found in the public schema")
+
+
+POSTGRES_CORRECTABLE = {"42703": "Unknown column", "42702": "Ambiguous column",
+                        "42601": "SQL syntax error", "42P01": "Table does not exist",
+                        "42803": "Invalid grouping", "42883": "Unsupported SQL function"}
+
+
+def execute_postgres(engine, query, max_rows, timeout_seconds):
+    start = perf_counter()
+    try:
+        with engine.connect() as conn:
+            # Set before any query on the transaction. Connection close rolls back.
+            conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+            conn.exec_driver_sql("SET LOCAL search_path TO pg_catalog")
+            conn.exec_driver_sql(f"SET LOCAL statement_timeout = {int(timeout_seconds) * 1000}")
+            conn.exec_driver_sql(f"SET LOCAL lock_timeout = {min(3000, int(timeout_seconds)*1000)}")
+            ensure_postgres_readonly(conn)
+            try:
+                result = conn.execution_options(stream_results=True, max_row_buffer=100).exec_driver_sql(query)
+                columns = [str(key) for key in result.keys()]
+                rows = []
+                estimated_bytes = 0
+                capped = False
+                for row in result:
+                    if perf_counter() - start > timeout_seconds:
+                        raise ExecutionFailed("PostgreSQL query timed out")
+                    values = [serialize_value(value) for value in row]
+                    size = sum(len(str(v).encode("utf-8")) + 8 for v in values)
+                    if estimated_bytes + size > 4 * 1024 * 1024:
+                        capped = True
+                        break
+                    rows.append(values)
+                    estimated_bytes += size
+                    if len(rows) >= max_rows:
+                        break
+                result.close()
+            except SQLAlchemyError as exc:
+                category = POSTGRES_CORRECTABLE.get(getattr(getattr(exc, "orig", None), "sqlstate", None))
+                if category:
+                    raise CorrectableQueryError(category) from None
+                raise
+        return {"sql": query, "columns": columns, "rows": rows, "row_count": len(rows),
+                "duration_ms": round((perf_counter() - start) * 1000),
+                "limit_reached": capped or len(rows) >= max_rows}
+    except SQLAlchemyError:
+        raise ExecutionFailed("PostgreSQL query failed or timed out.") from None
+
+
 def execute_query(engine: Engine, sql: str, schema: dict, max_rows: int, timeout_seconds: int) -> dict:
     query = validate_query(sql, schema, max_rows)
     if not 1 <= timeout_seconds <= 30:
         raise ExecutionFailed("Invalid query timeout")
     if schema.get("dialect") == "sqlite":
         return execute_sqlite(engine, query, schema, max_rows, timeout_seconds)
+    if schema.get("dialect") == "postgresql":
+        return execute_postgres(engine, query, max_rows, timeout_seconds)
     start = perf_counter()
     try:
         with engine.connect() as conn:

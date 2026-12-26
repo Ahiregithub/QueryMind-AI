@@ -120,3 +120,33 @@ def test_tampered_credentials_are_rejected(env):
     create.reset_mock()
     assert client.post(f"/api/connections/{cid}/test", headers=headers).status_code == 503
     create.assert_not_called()
+
+
+def test_postgres_connection_owner_and_encryption(env, monkeypatch):
+    from app.sql.executor import POSTGRES_ROLE_CHECK, POSTGRES_WRITE_CHECK, POSTGRES_READ_CHECK
+    client, headers, other, engine, target, create, _ = env
+    monkeypatch.setenv("POSTGRES_DB_HOST", "127.0.0.1")
+    monkeypatch.setenv("POSTGRES_DB_PORT", "5432")
+    get_settings.cache_clear()
+    def execute(sql):
+        result = MagicMock()
+        if sql == POSTGRES_ROLE_CHECK:
+            result.scalar.return_value = True
+        elif sql == POSTGRES_WRITE_CHECK:
+            result.scalar.return_value = False
+        elif sql == POSTGRES_READ_CHECK:
+            result.scalars.return_value.all.return_value = ["students"]
+        return result
+    target.connect.return_value.__enter__.return_value.exec_driver_sql.side_effect = execute
+    payload = {**PAYLOAD, "dialect":"postgresql", "port":5432}
+    response = client.post("/api/connections", headers=headers, json=payload)
+    assert response.status_code == 201, response.text
+    cid = response.json()["id"]
+    assert response.json()["dialect"] == "postgresql"
+    assert create.call_args.args[0].drivername == "postgresql+psycopg"
+    with Session(engine) as session:
+        entry = session.get(ConnectionMetadata, cid)
+        assert payload["password"] not in str(entry.metadata_json)
+    assert client.post(f"/api/connections/{cid}/test", headers=other).status_code == 404
+    assert client.post(f"/api/connections/{cid}/test", headers=headers).status_code == 200
+    assert client.post("/api/connections/test", headers=headers, json={**payload,"port":5433}).status_code == 422

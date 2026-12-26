@@ -38,21 +38,39 @@ def validate_query(raw_sql: str, schema: dict, max_rows: int = 500) -> str:
     if not 1 <= max_rows <= 1000:
         raise UnsafeQuery("Invalid result limit")
     dialect = schema.get("dialect", "mysql")
-    if dialect not in {"mysql", "sqlite"}:
+    if dialect not in {"mysql", "sqlite", "postgresql"}:
         raise UnsafeQuery("Unsupported database dialect")
     names = {t["name"] for t in schema.get("tables", [])}
     database = schema.get("database")
+    if dialect == "postgresql" and database != "public":
+        raise UnsafeQuery("PostgreSQL is restricted to the public schema")
     try:
-        statements = sqlglot.parse(raw_sql, read=dialect)
+        sql_dialect = "postgres" if dialect == "postgresql" else dialect
+        statements = sqlglot.parse(raw_sql, read=sql_dialect)
         if len(statements) != 1 or not isinstance(statements[0], (exp.Select, exp.SetOperation)):
             raise UnsafeQuery("Only a single read-only SELECT is permitted")
         tree = statements[0]
         found_table = False
         for node in tree.walk():
             if type(node).__name__ in BLOCKED:
-                raise UnsafeQuery("SQL contains a prohibited operation")
+                date_unit = (
+                    dialect == "postgresql" and isinstance(node, exp.Var)
+                    and type(node.parent).__name__ in {"TimestampTrunc", "DateTrunc", "Extract"}
+                    and node.arg_key in {"unit", "this"}
+                    and node.name.upper() in {"YEAR", "QUARTER", "MONTH", "WEEK", "DAY", "HOUR", "MINUTE", "SECOND", "DOW", "DOY"}
+                )
+                if not date_unit:
+                    raise UnsafeQuery("SQL contains a prohibited operation")
             if isinstance(node, exp.With) and node.args.get("recursive"):
                 raise UnsafeQuery("Recursive CTEs are not permitted")
+            if dialect == "postgresql":
+                if isinstance(node, exp.Dot) or type(node).__name__ in {"Operator", "UserDefinedFunction", "Collate"}:
+                    raise UnsafeQuery("Qualified functions and custom operators are not permitted")
+                if isinstance(node, exp.DataType) and getattr(node.this, "name", "") not in {
+                    "INT", "BIGINT", "SMALLINT", "FLOAT", "DOUBLE", "DECIMAL", "TEXT", "VARCHAR",
+                    "CHAR", "DATE", "TIMESTAMP", "TIMESTAMPTZ", "BOOLEAN", "TIME", "TIMETZ"
+                }:
+                    raise UnsafeQuery("Unsupported PostgreSQL cast type")
             if isinstance(node, exp.Func):
                 if isinstance(node, exp.Anonymous) or node.sql_name() not in FUNCTIONS:
                     raise UnsafeQuery("SQL contains a function outside the analytical allowlist")
@@ -65,6 +83,10 @@ def validate_query(raw_sql: str, schema: dict, max_rows: int = 500) -> str:
                         raise UnsafeQuery("Cross-database access is not permitted")
                     if source.name not in names:
                         raise UnsafeQuery("SQL references an unknown or unauthorized table")
+                    if dialect == "postgresql":
+                        # Qualify base tables, not CTE aliases. Do not allow search_path shadowing.
+                        source.set("db", exp.to_identifier("public", quoted=True))
+                        source.set("this", exp.to_identifier(source.name, quoted=True))
                     found_table = True
                 elif not isinstance(source, Scope):
                     raise UnsafeQuery("Unsupported query source")
@@ -81,6 +103,6 @@ def validate_query(raw_sql: str, schema: dict, max_rows: int = 500) -> str:
             value = offset.expression
             if not isinstance(value, exp.Literal) or not value.is_int or not 0 <= int(value.this) <= 100000:
                 raise UnsafeQuery("Unsupported or excessive OFFSET")
-        return tree.limit(max_rows).sql(dialect=dialect, unsupported_level=ErrorLevel.RAISE)
+        return tree.limit(max_rows).sql(dialect=sql_dialect, unsupported_level=ErrorLevel.RAISE)
     except SqlglotError:
         raise UnsafeQuery("SQL could not be safely parsed") from None

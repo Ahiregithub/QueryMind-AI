@@ -37,7 +37,7 @@ def chat(body: ChatRequest, user: User = Depends(current_user), session: Session
         with context as engine:
             schema = describe_schema(engine)
             response = execute_turn(question, schema, engine, history, conversation.id, body.connection_id)
-    except (ValueError, SQLAlchemyError):
+    except (ValueError, SQLAlchemyError, ExecutionFailed):
         raise HTTPException(status_code=503, detail="Business database unavailable") from None
     save_turn(session, conversation, question.question, response)
     return response

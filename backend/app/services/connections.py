@@ -1,4 +1,4 @@
-"""User-owned MySQL connections limited to an administrator-approved endpoint."""
+"""User-owned SQL connections limited to an administrator-approved endpoint."""
 import json
 from contextlib import contextmanager
 
@@ -12,7 +12,7 @@ from sqlalchemy.pool import NullPool
 from app.config import get_settings
 from app.models.entities import ConnectionMetadata
 from app.schemas.connections import ConnectionInput
-from app.sql.executor import ensure_read_only_grants, ExecutionFailed
+from app.sql.executor import ensure_read_only_grants, ensure_postgres_readonly, ExecutionFailed
 from app.services.uploads import open_dataset_engine
 
 
@@ -27,16 +27,28 @@ def encryption():
 def check_target(body: ConnectionInput):
     settings = get_settings()
     # User-controlled network targets would make this server a network proxy.
-    if body.host != settings.business_db_host or body.port != settings.business_db_port:
-        raise HTTPException(422, "Use the administrator-configured MySQL host and port.")
-    if body.database.casefold() in {settings.app_db_name.casefold(), "mysql", "sys", "information_schema", "performance_schema"}:
+    host, port = ((settings.postgres_db_host, settings.postgres_db_port) if body.dialect == "postgresql"
+                  else (settings.business_db_host, settings.business_db_port))
+    if body.host != host or body.port != port:
+        raise HTTPException(422, "Use the administrator-configured database host and port.")
+    if body.database.casefold() in {settings.app_db_name.casefold(), "mysql", "sys", "information_schema", "performance_schema", "postgres", "template0", "template1"}:
         raise HTTPException(422, "Application and system databases cannot be connected.")
-    if body.username.casefold() in {"root", settings.app_db_user.casefold()}:
-        raise HTTPException(422, "Use a dedicated read-only MySQL user.")
+    if body.username.casefold() in {"root", "postgres", settings.app_db_user.casefold()}:
+        raise HTTPException(422, "Use a dedicated read-only database user.")
 
 
 def make_target_engine(body: ConnectionInput):
     check_target(body)
+    if body.dialect == "postgresql":
+        url = URL.create("postgresql+psycopg", username=body.username,
+                         password=body.password.get_secret_value(), host=body.host,
+                         port=body.port, database=body.database)
+        try:
+            return create_engine(url, poolclass=NullPool, hide_parameters=True,
+                                 connect_args={"connect_timeout": 5,
+                                               "options": "-c statement_timeout=10000 -c lock_timeout=3000 -c search_path=pg_catalog"})
+        except ImportError:
+            raise HTTPException(503, "Install updated backend requirements to enable PostgreSQL.") from None
     url = URL.create("mysql+pymysql", username=body.username,
                      password=body.password.get_secret_value(), host=body.host, port=body.port,
                      database=body.database, query={"charset": "utf8mb4"})
@@ -44,21 +56,25 @@ def make_target_engine(body: ConnectionInput):
                          connect_args={"connect_timeout": 5, "read_timeout": 10, "write_timeout": 10})
 
 
-def verify_target(engine, database):
+def verify_target(engine, database, dialect="mysql"):
     try:
         with engine.connect() as conn:
-            ensure_read_only_grants(conn, database)
+            if dialect == "postgresql":
+                conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+                ensure_postgres_readonly(conn)
+            else:
+                ensure_read_only_grants(conn, database)
             conn.exec_driver_sql("SELECT 1")
     except ExecutionFailed:
         raise HTTPException(422, "The account must have only SELECT access to the selected database.") from None
     except SQLAlchemyError:
-        raise HTTPException(422, "Unable to connect. Check database name, credentials and MySQL service.") from None
+        raise HTTPException(422, "Unable to connect. Check database name, credentials and database service.") from None
 
 
 def owned_connection(session, user_id, connection_id):
     entry = session.scalar(select(ConnectionMetadata).where(
         ConnectionMetadata.id == connection_id, ConnectionMetadata.user_id == user_id,
-        ConnectionMetadata.dialect.in_(["mysql", "sqlite"])))
+        ConnectionMetadata.dialect.in_(["mysql", "sqlite", "postgresql"])))
     if entry is None:
         raise HTTPException(404, "Connection not found")
     return entry
@@ -82,12 +98,12 @@ def save_connection(session, user_id, body):
         raise HTTPException(422, "Maximum of 20 saved connections reached.")
     engine = make_target_engine(body)
     try:
-        verify_target(engine, body.database)
+        verify_target(engine, body.database, body.dialect)
     finally:
         engine.dispose()
     data = body.model_dump(exclude={"password", "label"})
     entry = ConnectionMetadata(user_id=user_id, label=body.label.strip() or body.database,
-                               dialect="mysql", metadata_json=data)
+                               dialect=body.dialect, metadata_json=data)
     session.add(entry)
     session.flush()
     # Bind ciphertext to both the owner and target; do not expose it via API.
@@ -118,13 +134,16 @@ def target_engine(session, user_id, connection_id):
         if secret["owner"] != user_id or secret["id"] != entry.id or any(
                 secret[k] != data[k] for k in ("host", "port", "database", "username")):
             raise ValueError()
-        body = ConnectionInput(label=entry.label, **{k: secret[k] for k in
+        # Older MySQL connection ciphertext did not include the dialect field.
+        if secret.get("dialect", "mysql") != entry.dialect or data.get("dialect", "mysql") != entry.dialect:
+            raise ValueError()
+        body = ConnectionInput(label=entry.label, dialect=entry.dialect, **{k: secret[k] for k in
                                ("host", "port", "database", "username", "password")})
     except (InvalidToken, ValueError, KeyError, TypeError):
         raise HTTPException(503, "Saved credentials cannot be decrypted. Add the connection again.") from None
     engine = make_target_engine(body)
     try:
-        verify_target(engine, body.database)
+        verify_target(engine, body.database, body.dialect)
         yield engine
     finally:
         engine.dispose()

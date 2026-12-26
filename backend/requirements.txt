@@ -14,3 +14,4 @@ pytest
 httpx
 openpyxl
 email-validator
+psycopg[binary]>=3.2,<4

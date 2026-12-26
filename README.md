@@ -217,7 +217,7 @@ The folder is excluded from Git. Data files and result previews are not
 encrypted at rest; use an encrypted disk and trusted local data. Do not
 upload confidential data that you are not authorized to store/analyze.
 The original file bytes are not retained; normalized imported rows are.
-Raw SQLite database file upload and PostgreSQL remain future features.
+Native SQLite database uploads and PostgreSQL connection support are described in Phase 6a below.
 
 SQLite uses dialect-aware SQL planning and validation, read-only immutable
 file connections, a SQLite authorizer allowlist, VM execution timeouts and
@@ -269,3 +269,66 @@ cd backend
 cd ..\frontend
 npm.cmd run build
 ```
+
+
+## Phase 6a — PostgreSQL and native SQLite file import
+
+Install the updated backend requirements, then restart the backend:
+```powershell
+cd backend
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+.\venv\Scripts\python.exe start_verified_backend.py
+```
+
+Connections now offers MySQL and PostgreSQL, and accepts standalone SQLite
+database files (.db, .sqlite, .sqlite3) in addition to CSV and XLSX. No
+application database migration is needed. Older saved MySQL connections
+remain compatible.
+
+For an optional direct SQLite test, from the repository root run:
+```powershell
+.\backend\venv\Scripts\python.exe database\create_demo_sqlite.py
+```
+Upload database/demo_dataset.db via Connections, select it, then ask
+"Show total order amount by customer city". The fictional sample totals
+are Mumbai 4400 and Pune 1750. A source SQLite database must be a
+standalone, consistent file in DELETE journal mode, not an active WAL
+database. The importer copies ordinary table data and supported primary
+and foreign key metadata into a separate bounded read-only snapshot.
+Views, triggers, indexes, custom constraints and exact type declarations
+are not preserved; generated/hidden columns and virtual tables are
+rejected. Existing upload size, table, row and cell limits still apply.
+
+PostgreSQL is optional. Provision a separate business database on a trusted
+PostgreSQL instance. The endpoint is restricted to administrator-configured
+POSTGRES_DB_HOST and POSTGRES_DB_PORT (defaults 127.0.0.1:5432). Set these
+in backend/.env if needed, then restart. Use a dedicated non-admin login
+role with SELECT only on the eligible business tables in public. Example
+SQL for an administrator connected to a dedicated database named college
+(replace the password placeholder locally, never commit the real password):
+
+```sql
+CREATE ROLE querymind_pg_reader LOGIN PASSWORD 'REPLACE_LOCALLY';
+GRANT CONNECT ON DATABASE college TO querymind_pg_reader;
+GRANT USAGE ON SCHEMA public TO querymind_pg_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO querymind_pg_reader;
+```
+
+The role must not own the database or tables, have effective write grants
+(including inherited grants), or have database/public-schema CREATE
+privileges. On older or customized installations PUBLIC may have CREATE
+on public; an administrator must configure a dedicated database to meet
+these restrictions. Do not change privileges on a shared database without
+reviewing the impact. In Connections, choose PostgreSQL, enter the database
+name and reader credentials, test, save, select, and ask a question.
+Only ordinary readable public tables are exposed (not views or inheritance
+parents); other schemas and custom functions are outside this increment.
+Queries use explicit table qualification, a pg_catalog search path,
+read-only transactions, statement/lock timeouts, and bounded results.
+Stored credentials are encrypted using the existing connection key.
+The PostgreSQL server and its administrators must be trusted; the app
+does not sandbox a hostile database server.
+
+Automated tests cover PostgreSQL validation, mocked connection/execution and
+real SQLite ingestion and queries. A live PostgreSQL integration test
+requires a locally provisioned server and is not verified by the mocked tests.

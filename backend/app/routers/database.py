@@ -8,6 +8,7 @@ from app.database.connection import app_engine, business_engine, database_status
 from app.models.entities import User
 from app.services.connections import owned_connection, target_engine
 from app.services.schema_analyzer import describe_schema
+from app.sql.executor import ExecutionFailed
 
 router = APIRouter(prefix="/api/database", tags=["Database"])
 
@@ -40,5 +41,5 @@ def schema(connection_id: int | None = Query(None, gt=0), user: User = Depends(c
             return describe_schema(business_engine())
         with target_engine(session, user.id, connection_id) as engine:
             return describe_schema(engine)
-    except (ValueError, SQLAlchemyError):
+    except (ValueError, SQLAlchemyError, ExecutionFailed):
         raise HTTPException(status_code=503, detail="Business database unavailable") from None

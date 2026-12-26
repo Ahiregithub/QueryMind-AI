@@ -147,3 +147,50 @@ def test_xlsx_xml_entities_blocked(env):
 def test_import_requires_auth(env):
     client, _, _, _, _ = env
     assert upload(client, {}, "sales.csv", CSV).status_code == 401
+
+
+def test_native_sqlite_import(env):
+    client, headers, other, engine, path = env
+    source = path / "source.db"
+    with sqlite3.connect(source) as conn:
+        conn.executescript("""
+        CREATE TABLE customers(id INTEGER PRIMARY KEY, city TEXT);
+        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id), amount REAL);
+        INSERT INTO customers VALUES (1,'Mumbai'),(2,'Pune');
+        INSERT INTO orders VALUES (1,1,10),(2,1,25),(3,2,12);
+        CREATE VIEW secret_view AS SELECT * FROM customers;
+        CREATE TRIGGER ignored_trigger AFTER INSERT ON customers BEGIN SELECT 1; END;
+        """)
+    res = upload(client, headers, "source.db", source.read_bytes())
+    assert res.status_code == 201, res.text
+    cid = res.json()["id"]
+    assert {t["name"] for t in res.json()["tables"]} == {"customers", "orders"}
+    assert client.get(f"/api/database/schema?connection_id={cid}", headers=other).status_code == 404
+    with Session(engine) as session:
+        dataset = open_dataset_engine(session.get(ConnectionMetadata, cid))
+        try:
+            schema = describe_schema(dataset)
+            result = execute_query(dataset, "SELECT city, SUM(amount) FROM customers JOIN orders ON customers.id=orders.customer_id GROUP BY city ORDER BY city", schema, 10, 2)
+            assert result["rows"] == [["Mumbai", 35.0], ["Pune", 12.0]]
+            with dataset.connect() as conn:
+                assert conn.exec_driver_sql("PRAGMA foreign_key_list(orders)").fetchone()[2] == "customers"
+                assert conn.exec_driver_sql("SELECT count(*) FROM sqlite_master WHERE type IN ('view','trigger')").scalar() == 0
+        finally:
+            dataset.dispose()
+
+
+def test_native_sqlite_reject_generated_columns(env):
+    client, headers, _, _, path = env
+    source = path / "generated.db"
+    with sqlite3.connect(source) as conn:
+        conn.execute("CREATE TABLE unsafe(a INTEGER, b INTEGER GENERATED ALWAYS AS (a + 1))")
+    assert upload(client, headers, "generated.db", source.read_bytes()).status_code == 422
+
+
+def test_native_sqlite_reject_wal(env):
+    client, headers, _, _, path = env
+    source = path / "wal.db"
+    with sqlite3.connect(source) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("CREATE TABLE sample(id INTEGER)")
+    assert upload(client, headers, "wal.db", source.read_bytes()).status_code == 422

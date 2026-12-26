@@ -18,6 +18,7 @@ from sqlalchemy.pool import NullPool
 
 from app.config import get_settings
 from app.models.entities import ConnectionMetadata, User
+from app.services.sqlite_import import copy_sqlite
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_ROWS = 20_000
@@ -193,8 +194,8 @@ def import_dataset(session, user_id, filename, data):
     # The original filename is a label, never a path.
     filename = re.split(r"[/\\]", filename)[-1]
     suffix = Path(filename).suffix.lower()
-    if suffix not in {".csv", ".xlsx"}:
-        fail("Only .csv and .xlsx uploads are supported.")
+    if suffix not in {".csv", ".xlsx", ".sqlite", ".sqlite3", ".db"}:
+        fail("Only CSV, XLSX and SQLite database uploads are supported.")
     if not data or len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "Upload an existing file up to 10 MB.")
     session.scalar(select(User.id).where(User.id == user_id).with_for_update())
@@ -208,13 +209,18 @@ def import_dataset(session, user_id, filename, data):
     conn = None
     try:
         conn = sqlite3.connect(path)
-        loader = load_csv if suffix == ".csv" else load_xlsx
         tables = []
-        for name, (columns, types, rows) in loader(data):
-            declaration = ", ".join(f"{quote(c)} {t}" for c, t in zip(columns, types))
-            conn.execute(f"CREATE TABLE {quote(name)} ({declaration})")
-            conn.executemany(f"INSERT INTO {quote(name)} VALUES ({','.join('?' for _ in columns)})", rows)
-            tables.append({"name": name, "row_count": len(rows), "column_count": len(columns)})
+        if suffix in {".sqlite", ".sqlite3", ".db"}:
+            tables = copy_sqlite(conn, data, max_tables=MAX_SHEETS, max_rows=MAX_ROWS,
+                                 max_columns=MAX_COLUMNS, max_cells=MAX_CELLS,
+                                 max_cell_chars=MAX_CELL_CHARS)
+        else:
+            loader = load_csv if suffix == ".csv" else load_xlsx
+            for name, (columns, types, rows) in loader(data):
+                declaration = ", ".join(f"{quote(c)} {t}" for c, t in zip(columns, types))
+                conn.execute(f"CREATE TABLE {quote(name)} ({declaration})")
+                conn.executemany(f"INSERT INTO {quote(name)} VALUES ({','.join('?' for _ in columns)})", rows)
+                tables.append({"name": name, "row_count": len(rows), "column_count": len(columns)})
         conn.commit()
         conn.close()
         conn = None

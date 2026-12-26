@@ -15,3 +15,5 @@ dist/
 *.key
 
 .querymind_data/
+
+/database/demo_dataset.db
