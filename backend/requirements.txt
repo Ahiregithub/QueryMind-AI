@@ -1,0 +1,16 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+pymysql[rsa]
+pydantic-settings
+python-dotenv
+groq
+pandas
+sqlglot
+cryptography
+pwdlib[argon2]
+PyJWT
+pytest
+httpx
+openpyxl
+email-validator
