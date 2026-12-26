@@ -13,6 +13,8 @@ from app.nlp.processor import process_question
 from app.schemas.chat import ChatRequest, ChatResponse, SchemaRetrievalInfo
 from app.services.schema_analyzer import describe_schema
 from app.services.schema_retrieval import retrieve_schema
+from app.services.business_insights import analyze_result, ACTIONS
+from app.llm.insight_client import prioritize
 from app.services.conversations import create_conversation, owned_conversation, context_for, save_turn, conversation_source
 from app.services.connections import target_engine
 from app.sql.executor import CorrectableQueryError, ExecutionFailed, execute_query
@@ -37,14 +39,14 @@ def chat(body: ChatRequest, user: User = Depends(current_user), session: Session
                    else target_engine(session, user.id, body.connection_id))
         with context as engine:
             schema = describe_schema(engine)
-            response = execute_turn(question, schema, engine, history, conversation.id, body.connection_id)
+            response = execute_turn(question, schema, engine, history, conversation.id, body.connection_id, ai_recommendations=body.ai_recommendations)
     except (ValueError, SQLAlchemyError, ExecutionFailed):
         raise HTTPException(status_code=503, detail="Business database unavailable") from None
     save_turn(session, conversation, question.question, response)
     return response
 
 
-def execute_turn(question, schema, engine, history, conversation_id, connection_id):
+def execute_turn(question, schema, engine, history, conversation_id, connection_id, *, ai_recommendations=False):
     settings = get_settings()
     correction = None
     try:
@@ -89,9 +91,17 @@ def execute_turn(question, schema, engine, history, conversation_id, connection_
                     summary += f" {result['columns'][0][:100]}: {value}."
             if result["limit_reached"]:
                 summary += " The configured result cap was reached; more rows may exist."
+            insights, candidates, signals = analyze_result(result)
+            if ai_recommendations and candidates and signals:
+                selected = prioritize(candidates, signals, limit_reached=result["limit_reached"])
+                if selected:
+                    insights.recommendations = [ACTIONS[i] for i in selected]
+                    insights.recommendation_mode = "ai"
+                else:
+                    insights.recommendation_mode = "fallback"
             response = ChatResponse(intent="query", dialect=schema.get("dialect", "mysql"), explanation=plan.explanation, chart=plan.chart,
                                     conversation_id=conversation_id, connection_id=connection_id, correction_attempts=attempt,
-                                    result_summary=summary, schema_retrieval=info, **result)
+                                    result_summary=summary, schema_retrieval=info, business_insights=insights, **result)
             break
     except LLMUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None

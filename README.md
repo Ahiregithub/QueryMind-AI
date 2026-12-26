@@ -373,3 +373,50 @@ execution is made. Automated tests cover 49-table ranking, foreign-key
 bridges, English/Hinglish, follow-ups, exact identifiers, context limits,
 isolation, retries, blocked omitted tables, and actual SQLite join
 execution with a mocked LLM. Live Groq testing remains local.
+
+## Phase 6c — Business insights and AI-prioritized recommendations
+
+Pull main and restart both servers. No new dependency, API key or migration
+is required. Query answers now include a Business insights panel calculated
+locally from the actual returned rows:
+
+- Up to three confidently recognized numeric business measures (e.g. revenue,
+  amount, quantity, count, profit): minimum, maximum and arithmetic mean
+  of returned numeric values, excluding null and nonnumeric values.
+- Highest/lowest returned category labels when the category labels are unique
+  and extrema are not tied. Identifiers, contact fields, and codes are not
+  treated as measures.
+- First-to-last change for distinct, valid ISO calendar dates or months
+  (chronologically ordered), including percentage change only for a
+  strictly positive baseline. This is not a trend forecast or proof of cause.
+- Scope and missing-data notices, plus suggested analysis steps. A capped
+  result is explicitly identified; the average of returned aggregates is
+  not an average of underlying transactions. Values can be rounded for display.
+
+Local insights and recommendations are automatic. For optional AI-prioritized
+recommendations, tick the checkbox below the chat input before submitting a
+question. The checkbox resets after sending. Groq receives only fixed action
+descriptions and abstract categorical signals (e.g. missing values,
+variation, endpoint direction, result cap flag). No raw rows, individual
+numeric values, column names, date labels, SQL or question text are sent in
+this additional recommendation call. The model selects up to three
+allowlisted action IDs. All factual findings remain deterministic and no
+unverified AI claim is displayed. If the optional model call fails or returns
+invalid IDs, local recommendations remain available. The additional call
+has an eight-second client timeout and no retries.
+
+Insights are saved alongside the owned conversation result and displayed
+when it is reopened. If the stored row preview is truncated, the panel
+identifies that the findings were computed before truncation; these
+additional data summaries are subject to the same local data storage
+privacy considerations as query results. No business findings are passed to
+future SQL-planning history.
+
+Test with "Show monthly completed sales trends" or "Show total completed
+revenue by product category". Enable AI-prioritized recommendations for a
+second question and check its mode label. Numeric columns with unfamiliar
+names may not be summarized; use clear SQL aliases, e.g. total_revenue.
+Automated tests cover exact decimal computations, missing values,
+date sorting, tied extrema, result caps, anonymized model payload,
+consent, invalid recommendation IDs, graceful fallback, and persistence.
+Live Groq testing remains local.

@@ -6,6 +6,7 @@ class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=3000)
     conversation_id: int | None = Field(default=None, gt=0)
     connection_id: int | None = Field(default=None, gt=0)
+    ai_recommendations: bool = False
 
 
 class QueryPlan(BaseModel):
@@ -20,6 +21,19 @@ class SchemaRetrievalInfo(BaseModel):
     selected_tables: list[str] = Field(default_factory=list)
     partial: bool
     context_bytes: int
+
+
+class InsightFinding(BaseModel):
+    kind: Literal["measure", "trend", "coverage"]
+    title: str = Field(max_length=120)
+    detail: str = Field(max_length=1200)
+
+
+class BusinessInsights(BaseModel):
+    scope: str
+    findings: list[InsightFinding] = Field(default_factory=list, max_length=6)
+    recommendations: list[str] = Field(default_factory=list, max_length=3)
+    recommendation_mode: Literal["local", "ai", "fallback", "not_applicable"] = "local"
 
 
 class ChatResponse(BaseModel):
@@ -40,3 +54,4 @@ class ChatResponse(BaseModel):
     result_summary: str = ""
     history_preview: bool = False
     schema_retrieval: SchemaRetrievalInfo | None = None
+    business_insights: BusinessInsights | None = None

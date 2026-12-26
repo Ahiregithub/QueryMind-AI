@@ -67,6 +67,8 @@ def stored_response(response):
         preview.history_preview = True
     if len(preview.model_dump_json().encode("utf-8")) > MAX_STORED_BYTES:
         preview.sql = None  # SQL is also stored in generated_sql.
+    if len(preview.model_dump_json().encode("utf-8")) > MAX_STORED_BYTES:
+        preview.business_insights = None
     return preview.model_dump_json()
 
 

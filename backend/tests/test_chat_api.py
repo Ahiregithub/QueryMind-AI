@@ -113,3 +113,24 @@ def test_preview_bound():
     stored = stored_response(response)
     assert len(stored.encode("utf-8")) <= 48000
     assert ChatResponse.model_validate_json(stored).history_preview
+
+
+def test_insights_api_opt_in_and_history(setup, monkeypatch):
+    client, headers, other, calls, _ = setup
+    selected = []
+    def prioritize(candidates, signals, **kwargs):
+        selected.append(signals)
+        return ["add_breakdown"]
+    monkeypatch.setattr(chat, "prioritize", prioritize)
+    # The existing fixture uses a total count of eight, a recognized measure.
+    local = client.post("/api/chat", headers=headers, json={"question":"Count customers"}).json()
+    assert local["business_insights"]["recommendation_mode"] == "local"
+    assert not selected
+    cid = local["conversation_id"]
+    ai = client.post("/api/chat", headers=headers, json={"question":"Count again", "conversation_id":cid, "ai_recommendations":True}).json()
+    assert ai["business_insights"]["recommendation_mode"] == "ai"
+    assert len(selected) == 1
+    detail = client.get(f"/api/conversations/{cid}", headers=headers).json()
+    assert detail["messages"][-1]["result"]["business_insights"] == ai["business_insights"]
+    assert client.get(f"/api/conversations/{cid}", headers=other).status_code == 404
+    assert all("business_insights" not in entry for entry in calls[-1]["history"])

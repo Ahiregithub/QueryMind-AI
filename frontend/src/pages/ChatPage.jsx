@@ -8,6 +8,7 @@ const genericPrompts = ['Show 10 records from the main table', 'Count records in
 export default function ChatPage({ token, user, onLogout, connectionId = null, databaseName, onOpenDatabases }) {
   const prompts = databaseName === 'querymind_sales' ? samplePrompts : genericPrompts
   const [question, setQuestion] = useState('')
+  const [aiRecommendations, setAiRecommendations] = useState(false)
   const [messages, setMessages] = useState([])
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -31,7 +32,7 @@ export default function ChatPage({ token, user, onLogout, connectionId = null, d
   }
   useEffect(() => { refreshHistory() }, [token])
   function newChat() {
-    setConversationId(null); setMessages([]); setQuestion(''); setOlderMessages(false); setRenaming(false)
+    setConversationId(null); setMessages([]); setQuestion(''); setOlderMessages(false); setRenaming(false); setAiRecommendations(false)
   }
   async function openChat(id) {
     if (busy || loading) return
@@ -76,10 +77,10 @@ export default function ChatPage({ token, user, onLogout, connectionId = null, d
   async function ask(value) {
     const query = value.trim()
     if (!query || busy || loading) return
-    setBusy(true); setQuestion('')
+    setBusy(true); setQuestion(''); setAiRecommendations(false)
     setMessages(old => [...old, { question: query, result: null }])
     try {
-      const result = await request('/api/chat', { token, method: 'POST', body: {question: query, conversation_id: conversationId, connection_id: connectionId} })
+      const result = await request('/api/chat', { token, method: 'POST', body: {question: query, conversation_id: conversationId, connection_id: connectionId, ai_recommendations: aiRecommendations} })
       setConversationId(result.conversation_id)
       setMessages(old => old.map((m, i) => i === old.length - 1 ? {...m, result} : m))
       await refreshHistory()
@@ -113,7 +114,7 @@ export default function ChatPage({ token, user, onLogout, connectionId = null, d
             <div className="suggestions">{prompts.map(p => <button key={p} onClick={() => ask(p)} disabled={busy || loading}><span>{p}</span><span aria-hidden="true">↗</span></button>)}</div>
           </section> : <div className="chat-thread">{messages.map((message, i) => <article className="chat-turn" key={i}><p className="question-bubble">{message.question}</p><div className="answer-card"><div className="answer-heading"><span className="brand-mark mini-mark">Q</span><strong>QueryMind AI</strong></div>{message.error ? <p className="error" role="alert">{message.error}</p> : !message.result ? <p role="status" className="muted"><span className="loading-dot"/> Analyzing schema and validating SQL…</p> : <Answer result={message.result} token={token} onLogout={onLogout}/>}</div></article>)}</div>}
       </div>
-      <div className="composer-area"><form className="composer" onSubmit={e => {e.preventDefault(); ask(question)}}><textarea aria-label="Your database question" placeholder="Ask a question or follow up…" rows={2} maxLength={3000} value={question} onChange={e => setQuestion(e.target.value)} onKeyDown={e => {if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {e.preventDefault(); ask(question)}}}/><button className="primary send-button" type="submit" disabled={busy || loading || !question.trim()}>{busy ? 'Working…' : 'Send ↑'}</button></form><small className="chat-notice">AI-generated SQL is validated before execution. Verify important results. Shift + Enter for a new line.</small></div>
+      <div className="composer-area"><form className="composer" onSubmit={e => {e.preventDefault(); ask(question)}}><textarea aria-label="Your database question" placeholder="Ask a question or follow up…" rows={2} maxLength={3000} value={question} onChange={e => setQuestion(e.target.value)} onKeyDown={e => {if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {e.preventDefault(); ask(question)}}}/><button className="primary send-button" type="submit" disabled={busy || loading || !question.trim()}>{busy ? 'Working…' : 'Send ↑'}</button></form><label className="insight-opt-in"><input type="checkbox" checked={aiRecommendations} disabled={busy || loading} onChange={e => setAiRecommendations(e.target.checked)}/><span>AI-prioritized recommendations <small>· Send derived trend signals (not raw rows) to Groq for this question</small></span></label><small className="chat-notice">AI-generated SQL is validated before execution. Verify important results. Shift + Enter for a new line.</small></div>
     </main>
   </div>
 }
@@ -141,6 +142,7 @@ function Answer({ result, token, onLogout }) {
       <summary>Schema context · {result.schema_retrieval.selected_tables.length} of {result.schema_retrieval.total_tables} tables retrieved</summary>
       <p className="muted">{result.schema_retrieval.selected_tables.join(', ') || 'No matching tables'}{result.schema_retrieval.partial ? ' · Relevant subset' : ' · Full schema'}</p>
     </details>}
+    {result.business_insights && <BusinessInsights insights={result.business_insights} preview={result.history_preview}/>}
     {result.intent === 'query' && <>
       <div className="sql-block"><div><button className="sql-toggle" onClick={() => setShowSQL(v => !v)} aria-expanded={showSQL}>{showSQL ? '▾' : '▸'} SQL · {result.dialect === 'sqlite' ? 'SQLite' : result.dialect === 'postgresql' ? 'PostgreSQL' : 'MySQL'}</button><button onClick={copy}>{copyStatus || 'Copy SQL'}</button></div>{showSQL && <pre><code>{result.sql}</code></pre>}</div>
       <div className="result-toolbar"><div><strong>Query results</strong><p className="result-meta">{result.row_count} returned rows · {result.duration_ms} ms{result.limit_reached ? ' · Result limit reached' : ''}{result.correction_attempts > 0 ? ' · SQL repaired' : ''}</p></div><div className="export-actions"><button className="secondary compact" disabled={!!exporting || !result.columns.length} onClick={() => download('csv')}>{exporting === 'csv' ? 'Exporting…' : '↓ CSV'}</button><button className="secondary compact" disabled={!!exporting || !result.columns.length} onClick={() => download('xlsx')}>{exporting === 'xlsx' ? 'Exporting…' : '↓ Excel'}</button></div></div>
@@ -152,4 +154,16 @@ function Answer({ result, token, onLogout }) {
       {result.chart !== 'none' && !result.history_preview && <Suspense fallback={<p className="muted">Loading chart…</p>}><ResultChart result={result}/></Suspense>}
     </>}
   </>
+}
+
+
+function BusinessInsights({ insights, preview }) {
+  if (!insights.findings?.length) return null
+  const mode = {ai: 'AI-prioritized', fallback: 'Local recommendations · AI unavailable', local: 'Local recommendations'}[insights.recommendation_mode]
+  return <section className="business-insights" aria-label="Business insights">
+    <div className="insights-heading"><h3>Business insights</h3><span className="muted">Computed from query results</span></div>
+    <small>{insights.scope}{preview ? ' Findings were calculated before the saved rows were shortened.' : ''}</small>
+    <div className="insight-grid">{insights.findings.map((finding, i) => <article className="insight-finding" key={i}><strong>{finding.title}</strong><p>{finding.detail}</p></article>)}</div>
+    {!!insights.recommendations?.length && <div className="insight-recommendations"><h4>Recommended next steps</h4><small>{mode}</small><ul>{insights.recommendations.map((item, i) => <li key={i}>{item}</li>)}</ul></div>}
+  </section>
 }
