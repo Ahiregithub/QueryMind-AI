@@ -1,6 +1,18 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
-app = FastAPI(title="QueryMind AI", version="0.1.0")
+from app.routers import auth, database
+
+app = FastAPI(title="QueryMind AI", version="0.2.0")
+app.include_router(auth.router)
+app.include_router(database.router)
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_validation_errors(request: Request, exc: RequestValidationError):
+    # Do not echo input values (possibly credentials) in error responses.
+    return JSONResponse(status_code=422, content={"detail": [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]} for e in exc.errors()]})
 
 
 @app.get("/")

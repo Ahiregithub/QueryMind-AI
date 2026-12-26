@@ -1,0 +1,50 @@
+-- Run as administrator, not as the runtime application account.
+USE querymind_app;
+
+CREATE TABLE IF NOT EXISTS users (
+ id INT AUTO_INCREMENT PRIMARY KEY,
+ email VARCHAR(254) NOT NULL UNIQUE,
+ password_hash VARCHAR(255) NOT NULL,
+ name VARCHAR(100) NOT NULL,
+ is_active BOOLEAN NOT NULL DEFAULT TRUE,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS conversations (
+ id INT AUTO_INCREMENT PRIMARY KEY,
+ user_id INT NOT NULL,
+ title VARCHAR(200) NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ INDEX (user_id),
+ FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS messages (
+ id INT AUTO_INCREMENT PRIMARY KEY,
+ conversation_id INT NOT NULL,
+ role VARCHAR(20) NOT NULL,
+ content TEXT NOT NULL,
+ generated_sql TEXT,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ INDEX (conversation_id),
+ FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS query_history (
+ id INT AUTO_INCREMENT PRIMARY KEY,
+ conversation_id INT NOT NULL,
+ sql_text TEXT NOT NULL,
+ status VARCHAR(30) NOT NULL,
+ duration_ms INT,
+ row_count INT,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ INDEX (conversation_id),
+ FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS connection_metadata (
+ id INT AUTO_INCREMENT PRIMARY KEY,
+ user_id INT NOT NULL,
+ label VARCHAR(100) NOT NULL,
+ dialect VARCHAR(30) NOT NULL,
+ metadata_json JSON NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ INDEX (user_id),
+ FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
