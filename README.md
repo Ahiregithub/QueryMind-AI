@@ -433,3 +433,29 @@ execution path. PostgreSQL uses the same option. This does not relax SQL
 validation, database permissions, or result limits. Restart the backend
 after pulling the fix. Regression tests exercise actual PyMySQL formatting
 and the SQLAlchemy MySQL dialect without a live server.
+
+## Phase 6d — Responsive workspace polish
+
+Pull main and restart Vite; there are no new runtime dependencies, database
+migrations or backend changes in this update. The refined interface adds a
+responsive conversation drawer, database connection status checked against
+the API, a searchable schema explorer, compact result tables with row
+filtering and optional text wrapping, and collapsible SQL with copy controls.
+The result filter searches the rows already returned (not the entire database);
+CSV and Excel downloads retain the available unfiltered result.
+
+Optional frontend browser smoke test (fictional API fixtures, no live database
+or Groq credentials required): start Vite, then in a separate terminal run
+from the repository root:
+
+```powershell
+python -m pip install playwright
+python -m playwright install chromium
+$env:QUERYMIND_UI_URL = "http://127.0.0.1:5173"
+python frontend/tests/ui_smoke.py
+```
+
+Adjust the URL if Vite is running on a different port. Tests cover desktop
+and mobile navigation, result filtering, pagination, SQL visibility, theme
+switching and schema search. The fixture-based test does not replace live
+end-to-end testing with your own MySQL and Groq configuration.
