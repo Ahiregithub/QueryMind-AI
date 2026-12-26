@@ -1,0 +1,25 @@
+from typing import Literal
+from pydantic import BaseModel, Field
+
+
+class ChatRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=3000)
+
+
+class QueryPlan(BaseModel):
+    intent: Literal["query", "clarify"]
+    sql: str | None = Field(default=None, max_length=12000)
+    explanation: str = Field(min_length=1, max_length=2000)
+    chart: Literal["none", "bar", "line", "pie"] = "none"
+
+
+class ChatResponse(BaseModel):
+    intent: Literal["query", "clarify"]
+    explanation: str
+    sql: str | None = None
+    columns: list[str] = Field(default_factory=list)
+    rows: list[list] = Field(default_factory=list)
+    row_count: int = 0
+    duration_ms: int = 0
+    limit_reached: bool = False
+    chart: Literal["none", "bar", "line", "pie"] = "none"

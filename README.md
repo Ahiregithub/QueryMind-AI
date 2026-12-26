@@ -75,3 +75,25 @@ Automated tests exercise authentication, password hashing, schema metadata and
 authorization with isolated SQLite databases. Verify live MySQL connectivity
 and privileges locally before moving to the AI phase. The SQL generator and
 chat engine are not yet implemented.
+
+## Phase 3 — Natural language SQL
+
+1. Pull the latest code and install backend dependencies and frontend
+   dependencies (`npm.cmd ci`).
+2. Create an API key in https://console.groq.com/keys and configure
+   `GROQ_API_KEY` privately in `backend/.env`. The default model is
+   `openai/gpt-oss-120b`; select a supported model for your Groq account.
+   Do not commit keys.
+3. Start both servers. Sign in, open AI Chat, and ask:
+   "Show top 5 customers by completed revenue."
+4. The model receives your question and database schema metadata, not result
+   rows or database passwords. Use only information authorized for transmission
+   to Groq. Results come from the local database, after SQL AST validation,
+   function/table allowlisting, a read-only privilege check and a time/row cap.
+
+The initial chat performs independent queries, with SQL display, results and
+charts. Persistent conversations, follow-up resolution and SQL self-correction
+are reserved for Phase 4. The model's explanation describes its query plan;
+the actual row count and tabular output come from execution. No live Groq API
+call is performed by the automated tests. MySQL execution is tested with a
+mocked connection; verify live MySQL behavior locally.

@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     business_db_name: str = "querymind_sales"
     business_db_user: str = "querymind_reader"
     business_db_password: SecretStr = SecretStr("")
+
+    groq_api_key: SecretStr = SecretStr("")
+    groq_model: str = "openai/gpt-oss-120b"
+    max_query_rows: int = Field(default=500, ge=1, le=1000)
+    query_timeout_seconds: int = Field(default=10, ge=1, le=30)
 
     jwt_secret: SecretStr = SecretStr("")
     access_token_minutes: int = 30

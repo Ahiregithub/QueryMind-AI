@@ -2,11 +2,12 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.routers import auth, database
+from app.routers import auth, chat, database
 
-app = FastAPI(title="QueryMind AI", version="0.2.0")
+app = FastAPI(title="QueryMind AI", version="0.3.0")
 app.include_router(auth.router)
 app.include_router(database.router)
+app.include_router(chat.router)
 
 
 @app.exception_handler(RequestValidationError)
