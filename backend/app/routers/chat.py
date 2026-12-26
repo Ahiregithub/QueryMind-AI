@@ -1,3 +1,5 @@
+from contextlib import nullcontext
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -10,7 +12,8 @@ from app.models.entities import User
 from app.nlp.processor import process_question
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.services.schema_analyzer import describe_schema
-from app.services.conversations import create_conversation, owned_conversation, context_for, save_turn
+from app.services.conversations import create_conversation, owned_conversation, context_for, save_turn, conversation_source
+from app.services.connections import target_engine
 from app.sql.executor import CorrectableQueryError, ExecutionFailed, execute_query
 from app.sql.validator import UnsafeQuery
 
@@ -24,12 +27,23 @@ def chat(body: ChatRequest, user: User = Depends(current_user), session: Session
         raise HTTPException(status_code=422, detail="Enter a question")
     conversation = (owned_conversation(session, user.id, body.conversation_id, lock=True)
                     if body.conversation_id else create_conversation(session, user.id, question.question))
+    has_messages, source_id = conversation_source(session, conversation.id)
+    if has_messages and source_id != body.connection_id:
+        raise HTTPException(409, "This conversation belongs to another database. Start a new chat.")
     history = context_for(session, conversation.id)
     try:
-        engine = business_engine()
-        schema = describe_schema(engine)
+        context = (nullcontext(business_engine()) if body.connection_id is None
+                   else target_engine(session, user.id, body.connection_id))
+        with context as engine:
+            schema = describe_schema(engine)
+            response = execute_turn(question, schema, engine, history, conversation.id, body.connection_id)
     except (ValueError, SQLAlchemyError):
         raise HTTPException(status_code=503, detail="Business database unavailable") from None
+    save_turn(session, conversation, question.question, response)
+    return response
+
+
+def execute_turn(question, schema, engine, history, conversation_id, connection_id):
     settings = get_settings()
     correction = None
     try:
@@ -37,7 +51,7 @@ def chat(body: ChatRequest, user: User = Depends(current_user), session: Session
             plan = generate_plan(question, schema, history=history, correction=correction)
             if plan.intent == "clarify":
                 response = ChatResponse(intent="clarify", explanation=plan.explanation,
-                                        conversation_id=conversation.id, correction_attempts=attempt)
+                                        conversation_id=conversation_id, connection_id=connection_id, correction_attempts=attempt)
                 break
             if not plan.sql:
                 raise UnsafeQuery("AI did not provide a query")
@@ -58,7 +72,7 @@ def chat(body: ChatRequest, user: User = Depends(current_user), session: Session
             if result["limit_reached"]:
                 summary += " The configured result cap was reached; more rows may exist."
             response = ChatResponse(intent="query", explanation=plan.explanation, chart=plan.chart,
-                                    conversation_id=conversation.id, correction_attempts=attempt,
+                                    conversation_id=conversation_id, connection_id=connection_id, correction_attempts=attempt,
                                     result_summary=summary, **result)
             break
     except LLMUnavailable as exc:
@@ -67,5 +81,4 @@ def chat(body: ChatRequest, user: User = Depends(current_user), session: Session
         raise HTTPException(status_code=422, detail=f"Generated SQL was blocked: {exc}") from None
     except ExecutionFailed as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    save_turn(session, conversation, question.question, response)
     return response

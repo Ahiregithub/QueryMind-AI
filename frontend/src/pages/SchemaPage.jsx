@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { request } from '../services/api.js'
 
-export default function SchemaPage({ token, user, onLogout }) {
+export default function SchemaPage({ token, user, onLogout, connectionId = null }) {
   const [status, setStatus] = useState(null)
   const [schema, setSchema] = useState(null)
   const [selected, setSelected] = useState('')
@@ -10,17 +10,18 @@ export default function SchemaPage({ token, user, onLogout }) {
   const load = useCallback(async () => {
     setBusy(true); setError('')
     try {
-      const current = await request('/api/database/status', { token })
+      const suffix = connectionId === null ? '' : '?connection_id=' + connectionId
+      const current = await request('/api/database/status' + suffix, { token })
       setStatus(current)
-      if (!current.business.connected) { setSchema(null); setSelected(''); setError('Business database not connected. Check backend/.env.'); return }
-      const data = await request('/api/database/schema', { token })
+      if (!current.business.connected) { setSchema(null); setSelected(''); setError('Business database not connected. Check your connection in Databases.'); return }
+      const data = await request('/api/database/schema' + suffix, { token })
       setSchema(data)
       setSelected(previous => data.tables.some(t => t.name === previous) ? previous : data.tables[0]?.name || '')
     } catch (err) {
       setError(err.message)
       if (err.status === 401) onLogout()
     } finally { setBusy(false) }
-  }, [token, onLogout])
+  }, [token, onLogout, connectionId])
   useEffect(() => { load() }, [load])
   const table = schema?.tables.find(t => t.name === selected)
   return <div className="workspace">

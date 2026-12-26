@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=3000)
     conversation_id: int | None = Field(default=None, gt=0)
+    connection_id: int | None = Field(default=None, gt=0)
 
 
 class QueryPlan(BaseModel):
@@ -25,6 +26,7 @@ class ChatResponse(BaseModel):
     limit_reached: bool = False
     chart: Literal["none", "bar", "line", "pie"] = "none"
 
+    connection_id: int | None = None
     conversation_id: int | None = None
     correction_attempts: int = 0
     result_summary: str = ""

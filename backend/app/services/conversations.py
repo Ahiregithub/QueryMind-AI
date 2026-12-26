@@ -81,3 +81,11 @@ def save_turn(session, conversation, question, response):
                                  status="success", duration_ms=response.duration_ms,
                                  row_count=response.row_count))
     session.commit()
+
+
+def conversation_source(session, conversation_id):
+    latest = session.scalar(select(Message).where(
+        Message.conversation_id == conversation_id, Message.role == "assistant"
+    ).order_by(Message.id.desc()).limit(1))
+    return (latest is not None,
+            ChatResponse.model_validate_json(latest.content).connection_id if latest else None)

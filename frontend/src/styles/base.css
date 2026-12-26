@@ -7,3 +7,24 @@
 .chat-history button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 @media(min-width:761px){.app-shell .chat-workspace{height:calc(100dvh - 57px);min-height:0}.chat-workspace .sidebar{min-height:0}.chat-main{max-height:none}}
 @media(max-width:760px){.chat-history{max-height:120px;display:grid}}
+
+.workspace-tabs{align-items:center;flex-wrap:wrap}
+.source-select{margin-left:auto;display:flex;gap:9px;align-items:center;font-size:.8rem;color:#526961}
+.source-select select{max-width:220px;border:1px solid #cad6d2;border-radius:7px;background:white;color:#173e38;padding:8px;font:inherit}
+.connections-main{max-width:1150px;margin:auto;padding:36px 24px;display:grid;gap:22px}
+.connections-header{display:flex;align-items:center;justify-content:space-between;gap:15px}
+.connections-header h1{font-size:2rem;letter-spacing:-.04em;margin-bottom:7px}
+.connection-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
+.connection-card{border:1px solid #dce6e1;border-radius:10px;padding:14px;margin:12px 0;display:grid;gap:8px}
+.active-connection{border-color:#2e8068;background:#f0faf5}
+.connection-name{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.connection-name strong{overflow-wrap:anywhere}
+.connection-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:5px}
+.connection-actions button{font-size:.85rem}
+.connection-form{display:grid;gap:16px;margin-top:22px}
+.connection-form label{display:grid;gap:6px;font-size:.85rem;font-weight:650}
+.connection-form input{width:100%;padding:11px;border:1px solid #cad6d2;border-radius:7px;background:white;color:#172c35;font:inherit}
+.connection-form input[readonly]{background:#f2f6f4;color:#61757a}
+.connection-address{display:grid;grid-template-columns:2fr 1fr;gap:12px}
+.connection-success{background:#e3f5e9;color:#21654e;border-radius:6px;padding:8px;font-size:.85rem}
+@media(max-width:760px){.connection-layout{grid-template-columns:1fr}.source-select{margin-left:0}.source-select select{max-width:180px}}

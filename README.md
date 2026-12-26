@@ -130,3 +130,59 @@ GET /api/conversations/{id}. POST /api/chat accepts a conversation_id; omit it
 to start a new chat. Test using `python -m pytest -q`. Automated tests use
 isolated SQLite application storage and mock Groq/MySQL query calls; live
 follow-up and persistence verification is required on your local instance.
+
+## Phase 5a — Connect additional MySQL databases
+
+This increment adds a Databases tab, per-user saved MySQL connections,
+connection testing, and a database selector shared by chat and schema
+exploration. Existing sample data and conversations still work. No new
+application tables or packages are required.
+
+1. Stop the API, pull the latest main branch, and in the backend folder run:
+
+   ```powershell
+   .\venv\Scripts\python.exe setup_connection_key.py
+   .\venv\Scripts\python.exe start_verified_backend.py
+   ```
+
+   The setup script generates a separate Fernet encryption key in the existing
+   private `backend/.env`; it will not overwrite an existing key. Keep a
+   secure backup of the key and never commit it. Losing the key makes saved
+   credentials unreadable. Never share passwords or keys in screenshots.
+
+2. Open Vite, sign in, and select Databases. Add an existing MySQL database
+   using a dedicated account. For example, if the administrator already has
+   a database named `college`, create an account in the MySQL console:
+
+   ```sql
+   CREATE USER 'college_reader'@'localhost' IDENTIFIED BY RANDOM PASSWORD;
+   GRANT SELECT ON college.* TO 'college_reader'@'localhost';
+   ```
+
+   Copy the returned password privately into the connection form. Do not
+   grant write privileges or use root. The new account must have only SELECT
+   on the target database (plus global USAGE). Test connection, save, select
+   the database, then open Schema Explorer and AI Chat.
+
+The administrator-configured BUSINESS_DB_HOST and BUSINESS_DB_PORT are the
+only allowed network endpoint in this local-development increment. This
+prevents user-provided arbitrary network targets. System and application
+databases are blocked. Connection records are user-owned and encrypted with
+Fernet, and the API never returns passwords or ciphertext. A saved
+connection is checked again before schema discovery or chat execution.
+Conversation history is bound to the selected connection after the first
+successful answer/clarification; switching databases starts a fresh chat.
+The existing default sample database remains shared among local app users.
+Access to saved connections is isolated; do not expose this local setup to
+untrusted users or the public internet.
+
+Endpoints: GET/POST /api/connections, POST /api/connections/test,
+POST /api/connections/{id}/test. GET /api/database/status and
+GET /api/database/schema accept an optional connection_id. POST /api/chat
+also accepts connection_id, with absent/null selecting the default database.
+
+Automated tests cover ownership, encryption, tampering, unsafe target
+rejection and conversation isolation using mock MySQL connections and
+SQLite application storage. Verify the real MySQL connection locally.
+PostgreSQL, SQLite/CSV/Excel import, editing/removing saved connections,
+and arbitrary remote hosts are not implemented in this increment.

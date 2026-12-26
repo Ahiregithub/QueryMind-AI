@@ -2,9 +2,10 @@ import { useRef, useState, useEffect, lazy, Suspense } from 'react'
 import { request } from '../services/api.js'
 const ResultChart = lazy(() => import('../components/ResultChart.jsx'))
 
-const prompts = ['Show top 5 customers by completed revenue', 'Show monthly completed sales trends', 'Mumbai se kitne customers hain?', 'Compare sales by product category']
+const samplePrompts = ['Show top 5 customers by completed revenue', 'Show monthly completed sales trends', 'Mumbai se kitne customers hain?', 'Compare sales by product category']
 
-export default function ChatPage({ token, user, onLogout }) {
+export default function ChatPage({ token, user, onLogout, connectionId = null, databaseName }) {
+  const prompts = databaseName === 'querymind_sales' ? samplePrompts : ['Show the latest records in the main table', 'Count records in the main table', 'Which categories have the most records?', 'Show a monthly trend if dates are available']
   const [question, setQuestion] = useState('')
   const [messages, setMessages] = useState([])
   const [busy, setBusy] = useState(false)
@@ -15,7 +16,7 @@ export default function ChatPage({ token, user, onLogout }) {
   const [olderMessages, setOlderMessages] = useState(false)
   async function refreshHistory() {
     try {
-      setConversations(await request('/api/conversations', { token }))
+      setConversations((await request('/api/conversations', { token })).filter(c => (c.connection_id ?? null) === connectionId))
       setHistoryError('')
     } catch (err) {
       setHistoryError(err.message)
@@ -50,7 +51,7 @@ export default function ChatPage({ token, user, onLogout }) {
     setBusy(true); setQuestion('')
     setMessages(old => [...old, { question: query, result: null }])
     try {
-      const result = await request('/api/chat', { token, method: 'POST', body: {question: query, conversation_id: conversationId} })
+      const result = await request('/api/chat', { token, method: 'POST', body: {question: query, conversation_id: conversationId, connection_id: connectionId} })
       setConversationId(result.conversation_id)
       setMessages(old => old.map((m, i) => i === old.length - 1 ? {...m, result} : m))
       await refreshHistory()
@@ -60,8 +61,8 @@ export default function ChatPage({ token, user, onLogout }) {
     } finally { setBusy(false) }
   }
   return <div className="workspace chat-workspace"><aside className="sidebar"><div className="brand"><span className="brand-mark">Q</span> QueryMind AI</div><button className="new-chat" disabled={busy || loading} onClick={newChat}>+ New chat</button><p className="nav-label">Chat history</p><div className="table-list chat-history">{conversations.map(c => <button key={c.id} className={conversationId === c.id ? "selected" : ""} disabled={busy || loading} onClick={() => openChat(c.id)} title={c.title}>{c.title}</button>)}</div>{!conversations.length && <p className="chat-side-note">Your saved conversations will appear here.</p>}{historyError && <p className="error" role="alert">{historyError}</p>}<footer><strong>{user.name}</strong><small>{user.email}</small><button onClick={onLogout}>Sign out</button></footer></aside>
-    <main className="chat-main"><header className="chat-header"><div><h1>Ask your database</h1><p className="muted">Read-only SQL · Context-aware conversations</p></div></header>
-      <div className="chat-content">{olderMessages && <p className="muted">Showing the latest 50 turns.</p>}{loading ? <p role="status">Loading conversation…</p> : !messages.length ? <section className="chat-welcome"><span className="brand-mark welcome-mark">Q</span><h2>What would you like to know?</h2><p>Ask a question about your sales data in natural language.</p><div className="suggestions">{prompts.map(p => <button key={p} onClick={() => ask(p)} disabled={busy || loading}>{p}<span aria-hidden="true">↗</span></button>)}</div></section> : <div className="chat-thread">{messages.map((message, i) => <article className="chat-turn" key={i}><p className="question-bubble">{message.question}</p><div className="answer-card"><strong>QueryMind AI</strong>{message.error ? <p className="error" role="alert">{message.error}</p> : !message.result ? <p role="status" className="muted">Analyzing schema and validating SQL…</p> : <Answer result={message.result}/>}</div></article>)}</div>}<div ref={bottom}/></div>
+    <main className="chat-main"><header className="chat-header"><div><h1>Ask your database</h1><p className="muted">{databaseName || "Default database"} · Read-only SQL</p></div></header>
+      <div className="chat-content">{olderMessages && <p className="muted">Showing the latest 50 turns.</p>}{loading ? <p role="status">Loading conversation…</p> : !messages.length ? <section className="chat-welcome"><span className="brand-mark welcome-mark">Q</span><h2>What would you like to know?</h2><p>Ask a question about your connected database in natural language.</p><div className="suggestions">{prompts.map(p => <button key={p} onClick={() => ask(p)} disabled={busy || loading}>{p}<span aria-hidden="true">↗</span></button>)}</div></section> : <div className="chat-thread">{messages.map((message, i) => <article className="chat-turn" key={i}><p className="question-bubble">{message.question}</p><div className="answer-card"><strong>QueryMind AI</strong>{message.error ? <p className="error" role="alert">{message.error}</p> : !message.result ? <p role="status" className="muted">Analyzing schema and validating SQL…</p> : <Answer result={message.result}/>}</div></article>)}</div>}<div ref={bottom}/></div>
       <form className="composer" onSubmit={e => {e.preventDefault(); ask(question)}}><textarea aria-label="Your database question" placeholder="Ask a question or follow up…" rows={2} maxLength={3000} value={question} onChange={e => setQuestion(e.target.value)}/><button className="primary" type="submit" disabled={busy || loading || !question.trim()}>Send</button></form><small className="chat-notice">AI-generated SQL is validated before execution. Review results for accuracy.</small>
     </main></div>
 }
