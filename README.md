@@ -551,3 +551,41 @@ Before public deployment, add TLS, login abuse controls, resource quotas,
 dependency/image scanning and backups. The configured default business
 database is a shared demo across registered users; do not put private
 business data there on a multi-user public instance.
+
+## Phase 7b — Security smoke testing
+
+The Windows Docker demo has been verified with healthy frontend, backend
+and MySQL containers, all application tables present, 8 sample customers,
+SELECT-only business credentials and a three-month analytical query.
+The next security increment adds basic login/registration throttling at the
+Docker Nginx boundary (10 requests/minute per observed client IP with a
+short burst allowance). The proxy returns HTTP 429 for excess requests.
+Direct development API access does not use this proxy; do not expose
+Uvicorn or the local demo publicly. Shared IP addresses can share the
+rate budget. This is not a complete abuse-prevention system.
+
+Pull and rebuild from the repository root:
+
+```powershell
+git pull origin main
+git check-ignore backend/.env .env.docker
+docker compose --env-file .env.docker up -d --build --wait
+docker compose --env-file .env.docker exec frontend nginx -t
+docker compose --env-file .env.docker exec backend python verify_security.py
+```
+
+The security verifier tests anonymous access, invalid bearer tokens, login,
+cross-user conversation reads/renames/deletions/chat, unapproved database
+endpoints, non-echoed credentials, actual business database read-only grants,
+and destructive/cross-database SQL rejection. It creates two uniquely named
+temporary accounts and a temporary conversation; it removes the accounts
+in a finally block and never executes destructive SQL against the business
+database. Run only against the local demo. It does not use Groq or perform
+a full penetration test. If interrupted during execution, temporary
+security-check accounts may remain.
+
+Rotate any API key, database password or signing secret that has appeared
+in screenshots, chat, logs or commits. Replace the Groq key in the relevant
+local environment files, not in source code. Preserve database volume
+passwords unless rotating them in MySQL itself. Preserve the connection
+encryption key or saved connection credentials become unreadable.
